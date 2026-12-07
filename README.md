@@ -1748,16 +1748,26 @@ modèle voit la mise en page — deux ordonnances du même médicament, colonne
 suffit à générer** : « Mettre en forme » s'active sur la seule présence du
 dossier, et le garde-fou serveur (ni dictée, ni audio, ni document) ne
 s'applique plus. L'arbitrage se fait à la relecture de la note, et chaque
-régénération renvoie les pages (~250 jetons par page). Le plafond du fournisseur porte sur la **requête entière** et c'est la
-**taille** qui tranche, pas le nombre de pages : mesuré sur l'instance,
-235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo sont refusées (400
-`INVALID_ARGUMENT`) — le plafond réel est 50 Mio, pas les 20 Mo
-documentés. Le budget des pages est donc de 40 Mo, **diminué de l'audio**
-quand la dictée est envoyée au modèle avec la note (11 Mo au plus lourd
-observé). Au-delà, la note retombe sur le texte relu : une note sans
-médicaments serait pire qu'une note avec la liste relue. Le mode n'est effectif que si le fournisseur actif
-sait lire un PDF — avec un autre fournisseur, les pages ne partent pas et le
-bloc de texte relu reste la source.
+régénération renvoie les pages (~250 jetons par page).
+
+**Le plafond est une taille, pas un nombre de pages.** Mesuré sur l'instance
+(2026-12-07) : 235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo sont refusées
+en `400 INVALID_ARGUMENT` — le plafond réel du fournisseur est 50 Mio pour la
+**requête entière** (pages + audio + consigne). Le budget est donc de 48 Mo,
+**diminué de l'audio** quand la dictée part avec la note (11 Mo au plus lourd
+observé). Une page coûte 258 jetons quel que soit son poids : réduire les
+images ne change rien à la facture, et descendre sous 3072 px ne retire que
+du détail.
+
+**Pas de repli sur le texte relu.** Un dossier qui ne tient pas dans ce budget
+est **refusé** avant l'appel, avec son poids exact et son nombre de documents :
+la génération ne bascule plus en silence sur le bloc de texte. Une note bâtie
+sur le texte n'est pas la même note — mise en page, doublons d'ordonnances et
+colonne « Dernière délivrance » perdus — et rien à l'écran ne le dirait.
+
+Le mode n'est effectif que si le fournisseur actif sait lire un PDF — avec un
+autre fournisseur, les pages ne partent pas et le bloc de texte relu reste la
+source.
 
 **Une ligne non délivrée n'est pas un médicament courant.** Le DSQ imprime,
 pour chaque ligne, la **dernière délivrance**, le **délai**, la **quantité** et

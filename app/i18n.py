@@ -576,6 +576,16 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "Document trop volumineux (limite : {limit} Mo).",
         "Document too large (limit: {limit} MB).",
     ),
+    "err.note_pages_too_large": (
+        "Dossier trop lourd pour le modèle : {documents} document(s), "
+        "{pages} Mo de pages et {audio} Mo d'audio — un envoi est limité à "
+        "{limit} Mo. Retirez un document, ou envoyez-le dans une autre "
+        "consultation. Aucune note n'est produite à partir du texte relu.",
+        "Dossier too heavy for the model: {documents} document(s), "
+        "{pages} MB of pages and {audio} MB of audio — one request is "
+        "limited to {limit} MB. Remove a document, or send it in another "
+        "consultation. No note is produced from the read text.",
+    ),
     "err.document_type": (
         "Format non accepté : photo JPEG ou PDF.",
         "Unsupported format: JPEG photo or PDF.",

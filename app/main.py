@@ -3524,15 +3524,52 @@ async def api_generate(
         # La limite du fournisseur porte sur la requête entière : l'audio
         # (dictée envoyée directement au modèle) est déjà dans le message, sa
         # taille se retire donc du budget des pages — sinon un dossier de
-        # 40 Mo avec une dictée de 11 Mo partait en 400.
-        budget_pages = MAX_PAGES_INLINE - (len(audio_payload[0]) if audio_payload else 0)
-        documents_pieces = _documents_attachments(db, payload.consultation_id, budget_pages)
+        # 48 Mo avec une dictée de 11 Mo partait en 400.
+        audio_octets = len(audio_payload[0]) if audio_payload else 0
+        documents_pieces = _documents_attachments(
+            db, payload.consultation_id, MAX_PAGES_INLINE - audio_octets
+        )
         if documents_pieces:
             documents_block = ""
             logger.info(
                 "Note : %d page(s) jointe(s) au lieu du bloc de texte (%d octets)",
                 len(documents_pieces), sum(len(d) for d, _ in documents_pieces),
             )
+        else:
+            # Aucun repli sur le texte relu : ce ne serait pas la même note
+            # (mise en page, doublons d'ordonnances, colonne « dernière
+            # délivrance » perdus) et rien à l'écran ne le dirait. Un dossier
+            # qui ne tient pas sous le plafond est refusé, avec le poids exact.
+            dossier = (
+                documents_service.for_consultation(db, payload.consultation_id)
+                if payload.consultation_id else []
+            )
+            if dossier:
+                poids = sum(int(d.size_bytes or 0) for d in dossier)
+                if poids > MAX_PAGES_INLINE - audio_octets:
+                    logger.warning(
+                        "Note refusée : dossier de %d document(s) / %d octets, "
+                        "audio %d octets, budget %d octets",
+                        len(dossier), poids, audio_octets, MAX_PAGES_INLINE,
+                    )
+                    raise HTTPException(
+                        status_code=413,
+                        detail=_t(
+                            "err.note_pages_too_large",
+                            documents=len(dossier),
+                            pages=round(poids / 1048576),
+                            audio=f"{audio_octets / 1048576:.1f}".replace(".", ","),
+                            limit=round(MAX_PAGES_INLINE / 1048576),
+                        ),
+                    )
+                # Le poids tient : ce sont les fichiers qu'on n'a pas pu lire.
+                logger.error(
+                    "Note refusée : fichiers du dossier illisibles sur le disque "
+                    "(%d document(s))", len(dossier),
+                )
+                raise HTTPException(
+                    status_code=500, detail=_t("err.document_missing")
+                )
 
     # Consigne système partagée entre la mise en forme et l'audit « Validation »
     # (la MÊME chaîne, pour que [consigne système + audio] soit un préfixe
@@ -4343,18 +4380,17 @@ def _refresh_med_merge(db: Session, consultation: Consultation) -> None:
     db.commit()
 
 
-#: Budget des pages jointes à la note. Le plafond du fournisseur porte sur la
-#: REQUÊTE ENTIÈRE (pages + audio + consigne) : mesuré sur le Vertex de
-#: l'instance (2026-12-07), 235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo
+#: Budget d'envoi des pages jointes à la note. Le plafond du fournisseur porte
+#: sur la REQUÊTE ENTIÈRE (pages + audio + consigne) : mesuré sur le Vertex de
+#: l'instance (2026-12-07), 235 pages / 48,8 Mio passent, 24 pages / 51,2 Mio
 #: sont refusées en 400 INVALID_ARGUMENT — c'est la taille qui tranche, pas le
-#: nombre de pages (235 pages passent, 24 échouent). Le plafond réel est
-#: 50 Mio (~52,4 Mo), pas les 20 Mo documentés qui avaient fait choisir 15 Mo :
-#: cette marge coupait justement les dossiers de 15 à 25 Mo, les plus courants
-#: ici, et la note retombait sans le dire sur le texte relu.
-#: 40 MiB budgétés pour les pages laissent la place à l'audio (11 Mo mesuré au
-#: plus lourd) et à la consigne ; la part réellement accordée aux pages est
-#: réduite d'autant quand une dictée accompagne la note — voir api_generate.
-MAX_PAGES_INLINE = 40 * 1024 * 1024
+#: nombre de pages (235 passent, 24 échouent). Le plafond réel est 50 Mio,
+#: pas les 20 Mo documentés qui avaient fait choisir 15 Mo : cette marge
+#: coupait justement les dossiers de 15 à 25 Mo, les plus courants ici.
+#: 48 Mio laissent 2 Mio sous le plafond mesuré pour la consigne ; l'audio de
+#: la dictée se retire de ce budget (voir api_generate), et un dossier qui ne
+#: tient pas est REFUSÉ — il n'est plus remplacé par le texte relu.
+MAX_PAGES_INLINE = 48 * 1024 * 1024
 
 
 def _note_pages_on() -> bool:
@@ -4382,8 +4418,8 @@ def _documents_attachments(
     du bloc de texte relu, et voit donc la mise en page (deux ordonnances du
     même médicament, colonne « Dernière délivrance »). Au-delà du budget
     d'envoi en ligne — partagé avec l'audio, voir api_generate — on rend une
-    liste vide : l'appelant retombe sur le texte relu. Une note sans
-    médicaments serait pire qu'une note avec la liste relue.
+    liste vide, et l'appelant REFUSE la génération : il n'y a pas de repli sur
+    le texte relu (voir api_generate).
     """
     if not consultation_id or budget <= 0:
         return []
@@ -4398,8 +4434,8 @@ def _documents_attachments(
             continue
         if total + len(donnees) > budget:
             logger.warning(
-                "Note : pages trop lourdes (%d octets lus, budget %d), retour "
-                "au texte relu", total, budget)
+                "Note : pages trop lourdes (%d octets lus, budget %d)",
+                total, budget)
             return []
         pieces.append((donnees, document.mime_type))
         total += len(donnees)

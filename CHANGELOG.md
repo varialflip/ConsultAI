@@ -15,12 +15,16 @@ plus — étaient lus en texte, sans que rien ne le dise à l'écran.*
   qui tranche, pas le nombre de pages — et le vrai plafond est 50 Mio ; les
   20 Mo de la documentation qui avaient motivé « 15 Mo avec marge » valent
   pour l'API publique, pas pour Vertex.
-- **`MAX_PAGES_INLINE` : 15 → 40 Mo**, et le budget des pages se **réduit de
+- **`MAX_PAGES_INLINE` : 15 → 48 Mo**, et le budget des pages se **réduit de
   l'audio** quand la dictée part avec la note (`_documents_attachments` reçoit
   la part restante) : la limite porte sur la requête entière, un dossier de
-  40 Mo avec 11 Mo de dictée serait parti en 400. Le repli sur le texte relu
-  ne joue plus que pour un dossier de plusieurs documents qui dépasse 40 Mo
-  audio compris.
+  48 Mo avec 11 Mo de dictée serait parti en 400.
+- **Plus de repli sur le texte relu.** Un dossier qui ne tient pas dans le
+  budget est refusé avant l'appel (413, avec le nombre de documents, le poids
+  des pages et celui de l'audio) : la génération ne bascule plus en silence
+  sur le bloc de texte. Une note bâtie sur le texte n'est pas la même note —
+  mise en page, doublons d'ordonnances, colonne « Dernière délivrance » — et
+  rien à l'écran ne le disait.
 - Conséquence pour la passe de lecture : sur un dossier d'un seul document,
   les pages partent maintenant à la note — la lecture des documents ne sert
   plus qu'à l'onglet Documents.

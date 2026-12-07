@@ -1759,11 +1759,18 @@ observé). Une page coûte 258 jetons quel que soit son poids : réduire les
 images ne change rien à la facture, et descendre sous 3072 px ne retire que
 du détail.
 
-**Pas de repli sur le texte relu.** Un dossier qui ne tient pas dans ce budget
-est **refusé** avant l'appel, avec son poids exact et son nombre de documents :
-la génération ne bascule plus en silence sur le bloc de texte. Une note bâtie
-sur le texte n'est pas la même note — mise en page, doublons d'ordonnances et
-colonne « Dernière délivrance » perdus — et rien à l'écran ne le dirait.
+**Un dossier trop lourd est rétréci, pas remplacé par du texte.** Au-delà du
+budget, les pages sont **ré-encodées plus petites** par ffmpeg (déjà présent
+dans l'image, aucune dépendance Python ajoutée) : paliers d'échelle et de
+qualité, du plus fidèle au plus petit, jusqu'à tenir — même document, même
+ordre, même nombre de pages, seulement moins de pixels. Mesuré sur un dossier
+de 15 pages / 19,4 Mo : 7,1 Mo en 3,2 s au premier palier (échelle 0,8), 3,2 Mo
+au dernier, et le modèle lit toujours les 15 pages. Les fichiers d'origine ne
+sont pas touchés : la réduction est calculée pour l'envoi. Un PDF sans JPEG
+(texte vectoriel) n'a rien à ré-encoder ; si le total reste trop lourd, la
+génération est **refusée** (413, avec le poids exact) — elle ne bascule jamais
+en silence sur le bloc de texte, qui ne serait pas la même note (mise en page,
+doublons d'ordonnances, colonne « Dernière délivrance »).
 
 Le mode n'est effectif que si le fournisseur actif sait lire un PDF — avec un
 autre fournisseur, les pages ne partent pas et le bloc de texte relu reste la

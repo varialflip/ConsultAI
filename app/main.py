@@ -3536,39 +3536,44 @@ async def api_generate(
                 len(documents_pieces), sum(len(d) for d, _ in documents_pieces),
             )
         else:
-            # Aucun repli sur le texte relu : ce ne serait pas la même note
+            # Les pages ont déjà été ré-encodées plus petites
+            # (documents.shrink_to_fit). Si même là ça ne tient pas, on refuse :
+            # pas de repli sur le texte relu — ce ne serait pas la même note
             # (mise en page, doublons d'ordonnances, colonne « dernière
-            # délivrance » perdus) et rien à l'écran ne le dirait. Un dossier
-            # qui ne tient pas sous le plafond est refusé, avec le poids exact.
+            # délivrance » perdus) et rien à l'écran ne le dirait.
             dossier = (
                 documents_service.for_consultation(db, payload.consultation_id)
                 if payload.consultation_id else []
             )
             if dossier:
                 poids = sum(int(d.size_bytes or 0) for d in dossier)
-                if poids > MAX_PAGES_INLINE - audio_octets:
-                    logger.warning(
-                        "Note refusée : dossier de %d document(s) / %d octets, "
-                        "audio %d octets, budget %d octets",
-                        len(dossier), poids, audio_octets, MAX_PAGES_INLINE,
+                # Des fichiers absents du disque ne sont pas un dossier trop
+                # lourd : le dire, sinon on accuse la taille à tort.
+                if not all(
+                    os.path.exists(documents_service.absolute_path(d))
+                    for d in dossier
+                ):
+                    logger.error(
+                        "Note refusée : fichiers du dossier illisibles sur le "
+                        "disque (%d document(s))", len(dossier),
                     )
                     raise HTTPException(
-                        status_code=413,
-                        detail=_t(
-                            "err.note_pages_too_large",
-                            documents=len(dossier),
-                            pages=round(poids / 1048576),
-                            audio=f"{audio_octets / 1048576:.1f}".replace(".", ","),
-                            limit=round(MAX_PAGES_INLINE / 1048576),
-                        ),
+                        status_code=500, detail=_t("err.document_missing")
                     )
-                # Le poids tient : ce sont les fichiers qu'on n'a pas pu lire.
-                logger.error(
-                    "Note refusée : fichiers du dossier illisibles sur le disque "
-                    "(%d document(s))", len(dossier),
+                logger.warning(
+                    "Note refusée : dossier de %d document(s) / %d octets, "
+                    "audio %d octets, budget %d octets, réduction insuffisante",
+                    len(dossier), poids, audio_octets, MAX_PAGES_INLINE,
                 )
                 raise HTTPException(
-                    status_code=500, detail=_t("err.document_missing")
+                    status_code=413,
+                    detail=_t(
+                        "err.note_pages_too_large",
+                        documents=len(dossier),
+                        pages=round(poids / 1048576),
+                        audio=f"{audio_octets / 1048576:.1f}".replace(".", ","),
+                        limit=round(MAX_PAGES_INLINE / 1048576),
+                    ),
                 )
 
     # Consigne système partagée entre la mise en forme et l'audit « Validation »
@@ -4412,19 +4417,22 @@ def _documents_attachments(
     db: Session, consultation_id: Optional[int], budget: int = MAX_PAGES_INLINE
 ) -> List[Tuple[bytes, str]]:
     """
-    Les pages des documents, telles quelles, pour la note.
+    Les pages des documents, pour la note.
 
     Réglage « Envoyer les pages à la note » : le modèle reçoit le PDF au lieu
     du bloc de texte relu, et voit donc la mise en page (deux ordonnances du
-    même médicament, colonne « Dernière délivrance »). Au-delà du budget
-    d'envoi en ligne — partagé avec l'audio, voir api_generate — on rend une
-    liste vide, et l'appelant REFUSE la génération : il n'y a pas de repli sur
-    le texte relu (voir api_generate).
+    même médicament, colonne « Dernière délivrance »).
+
+    Au-delà du budget d'envoi en ligne — partagé avec l'audio, voir
+    api_generate — les pages sont **ré-encodées plus petites** plutôt que
+    remplacées par du texte : même document, même ordre, même nombre de pages,
+    seulement moins de pixels (voir ``documents.shrink_to_fit``). Si même le
+    dernier palier ne tient pas, la liste revient vide et l'appelant REFUSE la
+    génération : il n'y a pas de repli sur le texte relu.
     """
     if not consultation_id or budget <= 0:
         return []
     pieces: List[Tuple[bytes, str]] = []
-    total = 0
     for document in documents_service.for_consultation(db, consultation_id):
         try:
             with open(documents_service.absolute_path(document), "rb") as fichier:
@@ -4432,14 +4440,26 @@ def _documents_attachments(
         except OSError:
             logger.warning("Note : document %s illisible, ignoré", document.id)
             continue
-        if total + len(donnees) > budget:
-            logger.warning(
-                "Note : pages trop lourdes (%d octets lus, budget %d)",
-                total, budget)
-            return []
         pieces.append((donnees, document.mime_type))
-        total += len(donnees)
-    return pieces
+    if not pieces:
+        return []
+    total = sum(len(donnees) for donnees, _ in pieces)
+    if total <= budget:
+        return pieces
+
+    reduits = documents_service.shrink_to_fit([d for d, _ in pieces], budget)
+    if reduits is None:
+        logger.warning(
+            "Note : dossier de %d octets, budget %d — la réduction ne suffit "
+            "pas", total, budget)
+        return []
+    logger.warning(
+        "Note : pages réduites de %d à %d octets pour tenir sous le budget %d",
+        total, sum(len(d) for d in reduits), budget)
+    return [
+        (data, "application/pdf" if data[:5] == b"%PDF-" else mime)
+        for data, (_, mime) in zip(reduits, pieces)
+    ]
 
 
 def _documents_context(

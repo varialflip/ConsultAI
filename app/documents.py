@@ -40,6 +40,8 @@ import logging
 import os
 import shutil
 import struct
+import subprocess
+import tempfile
 import uuid
 from typing import List, Optional, Sequence, Tuple
 
@@ -213,6 +215,111 @@ def assemble_pdf(images: Sequence[bytes]) -> bytes:
         + b"\n%%EOF\n"
     )
     return bytes(out)
+
+
+#: Paliers de réduction des pages quand un dossier dépasse le budget d'envoi :
+#: (échelle, qualité ffmpeg — 2 = meilleure, 31 = pire). Du plus fidèle au
+#: plus petit ; le premier qui tient sous le budget est retenu.
+_SHRINK_STEPS = ((0.8, 4), (0.65, 6), (0.5, 8))
+
+
+def jpeg_streams(data: bytes) -> List[bytes]:
+    """
+    Les JPEG embarqués dans un PDF (filtre ``DCTDecode``), dans l'ordre du
+    fichier.
+
+    Nos PDF sont assemblés en copiant les JPEG tels quels (voir
+    ``assemble_pdf``) : les retrouver suffit à les ré-encoder. Un PDF importé
+    peut n'en contenir aucun (texte vectoriel, PNG) — la liste est alors vide,
+    et l'appelant le laisse tel quel.
+    """
+    flux: List[bytes] = []
+    curseur = 0
+    while True:
+        debut = data.find(b"\xff\xd8\xff", curseur)
+        if debut < 0:
+            break
+        # Dans les données entropiques d'un JPEG, 0xFF n'est suivi que d'un 0x00
+        # (bourrage) ou d'un marqueur de redémarrage : un vrai EOI ne peut pas
+        # s'y cacher, donc la première paire FFD9 ferme bien l'image.
+        fin = data.find(b"\xff\xd9", debut + 3)
+        if fin < 0:
+            break
+        flux.append(data[debut:fin + 2])
+        curseur = fin + 2
+    return flux
+
+
+def _jpeg_reencode(jpeg: bytes, echelle: float, qualite: int) -> Optional[bytes]:
+    """
+    Ré-encode un JPEG plus petit, avec ffmpeg (présent dans l'image).
+
+    Aucune dépendance Python n'est ajoutée : ffmpeg est déjà là pour l'audio et
+    son encodeur MJPEG suffit. Renvoie None si la page n'a pas pu être
+    ré-encodée — l'appelant garde alors l'originale plutôt que de perdre une
+    page.
+    """
+    if not shutil.which("ffmpeg"):
+        return None
+    with tempfile.TemporaryDirectory(prefix="consultai-page-") as dossier:
+        source = os.path.join(dossier, "page.jpg")
+        sortie = os.path.join(dossier, "page-small.jpg")
+        with open(source, "wb") as fichier:
+            fichier.write(jpeg)
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-y", "-i", source,
+                    # Largeur paire : l'encodeur MJPEG l'exige, sinon la sortie
+                    # est refusée sans message clair.
+                    "-vf", f"scale=trunc(iw*{echelle}/2)*2:-2",
+                    "-q:v", str(qualite), sortie,
+                ],
+                check=True, capture_output=True, timeout=60,
+            )
+            with open(sortie, "rb") as fichier:
+                return fichier.read()
+        except (subprocess.SubprocessError, OSError):
+            logger.warning("Réduction d'une page impossible (ffmpeg)", exc_info=True)
+            return None
+
+
+def shrink_to_fit(documents: Sequence[bytes], budget: int) -> Optional[List[bytes]]:
+    """
+    Réduit des PDF de pages photographiées jusqu'à tenir sous ``budget``.
+
+    Essaie les paliers de ``_SHRINK_STEPS``, du plus fidèle au plus petit, et
+    renvoie la première série qui tient. None si même le dernier palier
+    dépasse, ou si un PDF ne contient aucun JPEG (rien à ré-encoder) et que le
+    total reste trop lourd : l'appelant refuse alors la génération plutôt que
+    de produire une note sur une partie du dossier.
+
+    Les fichiers d'origine ne sont pas touchés — la réduction est éphémère,
+    calculée pour l'envoi, page par page et sans perte de page.
+    """
+    if sum(len(d) for d in documents) <= budget:
+        return list(documents)
+    for echelle, qualite in _SHRINK_STEPS:
+        reduits: List[bytes] = []
+        for data in documents:
+            pages = jpeg_streams(data)
+            if not pages:
+                reduits.append(data)
+                continue
+            petites = [
+                page for page in
+                (_jpeg_reencode(original, echelle, qualite) for original in pages)
+                if page
+            ]
+            if len(petites) != len(pages):
+                # Une page perdue serait une page oubliée en silence : on
+                # garde le document tel quel plutôt que d'en envoyer un amputé.
+                reduits.append(data)
+                continue
+            reduits.append(assemble_pdf(petites))
+        if sum(len(d) for d in reduits) <= budget:
+            return reduits
+    return None
 
 
 def _register(

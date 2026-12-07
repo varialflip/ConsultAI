@@ -578,13 +578,15 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
     ),
     "err.note_pages_too_large": (
         "Dossier trop lourd pour le modèle : {documents} document(s), "
-        "{pages} Mo de pages et {audio} Mo d'audio — un envoi est limité à "
-        "{limit} Mo. Retirez un document, ou envoyez-le dans une autre "
-        "consultation. Aucune note n'est produite à partir du texte relu.",
+        "{pages} Mo de pages et {audio} Mo d'audio — même réduites, les "
+        "pages dépassent la limite de {limit} Mo par envoi. Retirez un "
+        "document, ou envoyez-le dans une autre consultation. Aucune note "
+        "n'est produite à partir du texte relu.",
         "Dossier too heavy for the model: {documents} document(s), "
-        "{pages} MB of pages and {audio} MB of audio — one request is "
-        "limited to {limit} MB. Remove a document, or send it in another "
-        "consultation. No note is produced from the read text.",
+        "{pages} MB of pages and {audio} MB of audio — even reduced, the "
+        "pages exceed the {limit} MB limit per request. Remove a "
+        "document, or send it in another consultation. No note is "
+        "produced from the read text.",
     ),
     "err.document_type": (
         "Format non accepté : photo JPEG ou PDF.",

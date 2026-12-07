@@ -19,12 +19,18 @@ plus — étaient lus en texte, sans que rien ne le dise à l'écran.*
   l'audio** quand la dictée part avec la note (`_documents_attachments` reçoit
   la part restante) : la limite porte sur la requête entière, un dossier de
   48 Mo avec 11 Mo de dictée serait parti en 400.
-- **Plus de repli sur le texte relu.** Un dossier qui ne tient pas dans le
-  budget est refusé avant l'appel (413, avec le nombre de documents, le poids
-  des pages et celui de l'audio) : la génération ne bascule plus en silence
-  sur le bloc de texte. Une note bâtie sur le texte n'est pas la même note —
-  mise en page, doublons d'ordonnances, colonne « Dernière délivrance » — et
-  rien à l'écran ne le disait.
+- **Un dossier trop lourd rétrécit au lieu de basculer en texte.** Au-delà du
+  budget, `documents.shrink_to_fit` ré-encode les pages avec **ffmpeg**
+  (déjà dans l'image, aucune dépendance ajoutée) : paliers (échelle 0,8 →
+  0,5, qualité 4 → 8), jusqu'à tenir sous le budget. Mesuré sur 15 pages /
+  19,4 Mo : 7,1 Mo en 3,2 s au premier palier, 3,2 Mo au dernier, et le modèle
+  lit toujours les 15 pages. Fichiers d'origine intacts (réduction éphémère).
+- **Plus de repli sur le texte relu.** Si même le dernier palier ne tient pas
+  (PDF sans JPEG à ré-encoder, ou dossier énorme), la génération est refusée
+  avant l'appel (413, avec le nombre de documents, le poids des pages et celui
+  de l'audio) : une note bâtie sur le texte n'est pas la même note — mise en
+  page, doublons d'ordonnances, colonne « Dernière délivrance » — et rien à
+  l'écran ne le disait.
 - Conséquence pour la passe de lecture : sur un dossier d'un seul document,
   les pages partent maintenant à la note — la lecture des documents ne sert
   plus qu'à l'onglet Documents.

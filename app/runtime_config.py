@@ -629,10 +629,15 @@ SETTINGS: Tuple[Setting, ...] = (
         "labs_always_include", "text", "group.note",
         # La liste du médecin, telle qu'il l'a donnée : formule sanguine
         # usuelle, ionogramme et fonction rénale, calcium, albumine, TSH, B12,
-        # et les sérologies qu'il veut voir faites (syphilis, VIH).
+        # HbA1c, les sérologies qu'il veut voir faites (syphilis, VIH), l'urine
+        # et les cultures. Elle sert DEUX fois : elle pré-coche ces analytes
+        # dans l'onglet de revue, et c'est elle que la consigne des pages
+        # reprend en clair (default_prompts.DOCUMENTS_PROMPT_FR/EN) — les deux
+        # listes doivent rester alignées (2026-12-07).
         default=lambda: (
             "globules blancs, hémoglobine, VGM, plaquettes, sodium, potassium, "
-            "créatinine, calcium, albumine, TSH, B12, syphilis, VIH"
+            "créatinine, calcium, albumine, TSH, B12, syphilis, VIH, "
+            "phosphate, magnésium, HbA1c, analyse d'urine, cultures"
         ),
         placeholder="ex. hémoglobine, plaquettes, VGM, globules blancs",
     ),

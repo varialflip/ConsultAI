@@ -79,6 +79,12 @@ def build_system_prompt(
     pages une invention à retirer, et le message utilisateur devait le
     démentir trois fois (bloc de pages, en-tête, liste de médicaments).
 
+    Ce paragraphe porte aussi le STATUT de ce qu'on lit dans les documents
+    (jamais l'Impression ni le Plan, un diagnostic lu est un problème connu et
+    daté, l'HMA reste la rencontre du jour). Il est ici et non dans la
+    consigne réglable du panneau parce qu'il doit tenir dans TOUS les modes :
+    il vaut aussi pour le bloc de texte relu, qui n'envoie aucune page.
+
     Les gabarits et la consigne générale sont recopiés **tels quels**, dans la
     langue où le médecin les a écrits. C'est voulu : ce sont ses textes, et un
     gabarit français conserve donc ses titres de rubriques même en mode
@@ -96,12 +102,23 @@ def build_system_prompt(
             "Elles s'appliquent à toutes les notes. En cas de contradiction "
             "avec ce qui précède, ce sont elles qui font foi.",
             "CHAMP DES CONSIGNES CI-DESSUS",
-            "Les documents du dossier joints à cette requête font partie des "
+            "Les documents du dossier fournis à cette requête font partie des "
             "sources. Ce qu'ils portent — médicament, dose, date, antécédent, "
             "résultat, en-tête imprimé — est un fait du dossier, jamais une "
             "invention. La règle qui exige qu'un élément figure dans la dictée "
             "s'entend donc de la dictée ET des documents joints : seul ce qui "
-            "ne figure ni dans l'une ni dans les autres est retiré.",
+            "ne figure ni dans l'une ni dans les autres est retiré. "
+            "Le statut de ce qu'on lit dans ces documents ne change pas : un "
+            "document décrit ce qui précède la rencontre. Un diagnostic qui y "
+            "figure est un problème CONNU — aux antécédents, au présent et "
+            "daté, jamais « résolu », « guéri » ni « antécédent de » quand le "
+            "document ne le dit pas. L'Impression et le Plan ne se remplissent "
+            "jamais d'un document, même quand il en porte un. L'HMA reste la "
+            "rencontre d'aujourd'hui : un échange téléphonique avec des "
+            "proches s'y écrit s'il est dicté, jamais une page du dossier. En "
+            "cas de divergence entre la dictée et un document, la dictée "
+            "l'emporte ; l'écart se signale en Corrections et éléments à "
+            "valider.",
         ),
         "en": (
             "INSTRUCTIONS SPECIFIC TO THE SELECTED TEMPLATE",
@@ -109,12 +126,22 @@ def build_system_prompt(
             "They apply to every note. In case of conflict with anything "
             "above, these prevail.",
             "SCOPE OF THE INSTRUCTIONS ABOVE",
-            "The dossier documents attached to this request are sources. What "
-            "they carry — medication, dose, date, history, result, printed "
+            "The dossier documents supplied with this request are sources. "
+            "What they carry — medication, dose, date, history, result, printed "
             "header — is a fact of the dossier, never an invention. The rule "
             "requiring an item to appear in the dictation therefore means the "
             "dictation AND the attached documents: only what appears in "
-            "neither is removed.",
+            "neither is removed. "
+            "The status of what is read in these documents does not change: a "
+            "document describes what precedes the encounter. A diagnosis it "
+            "carries is a KNOWN problem — past history, in the present and "
+            "dated, never \"resolved\", \"cured\" or \"history of\" when the "
+            "document does not say so. The Impression and the Plan are never "
+            "filled from a document, even when it carries one. The HMA remains "
+            "today's encounter: a phone call with relatives is written there "
+            "when dictated, never a page of the dossier. When the dictation "
+            "and a document diverge, the dictation prevails; the gap is "
+            "flagged under Corrections and items to validate.",
         ),
     }[langue]
 

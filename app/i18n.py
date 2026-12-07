@@ -1654,21 +1654,27 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
     ),
     "set.labs_always_include.help": (
         "Paramètres qu'un médecin cite même normaux (séparés par des "
-        "virgules). Le modèle les verse dans la note sans qu'on ait à les "
-        "cocher. Par défaut : la formule sanguine usuelle.",
-        "Parameters a physician cites even when normal (comma-separated). The "
-        "model puts them in the note without any ticking. Default: the usual "
-        "blood count.",
+        "virgules). Pré-cochés dans l'onglet de revue, et repris mot pour mot "
+        "par la consigne des pages jointes : garder les deux listes alignées. "
+        "Par défaut : la formule sanguine usuelle, les ions, la fonction "
+        "rénale, l'albumine, la TSH, la B12, l'HbA1c, l'urine et les cultures.",
+        "Parameters a physician cites even when normal (comma-separated). "
+        "Pre-ticked in the review tab, and repeated verbatim by the attached-"
+        "pages instruction: keep both lists aligned. Default: the usual blood "
+        "count, electrolytes, renal function, albumin, TSH, B12, HbA1c, "
+        "urinalysis and cultures.",
     ),
     "set.labs_always_exclude.label": (
         "Bilan : valeurs à ne jamais retenir",
         "Lab panel: values never kept",
     ),
     "set.labs_always_exclude.help": (
-        "Paramètres laissés de côté par défaut, même hors références — les "
-        "cocher reste possible, ligne par ligne. Vide = aucun.",
+        "Paramètres laissés de côté par défaut, même hors références — ce veto "
+        "passe avant le jugement de pertinence ; les cocher reste possible, "
+        "ligne par ligne. Vide = aucun.",
         "Parameters left out by default, even outside the reference range — "
-        "ticking them remains possible, line by line. Empty = none.",
+        "this veto prevails over the relevance judgement; ticking them remains "
+        "possible, line by line. Empty = none.",
     ),
     "set.cap.model_fast.label": (
         "Modèle de lecture des documents",
@@ -2778,17 +2784,26 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
     ),
     "set.documents_prompt.help": (
         "Envoyée avec les pages quand « Envoyer les pages à la note » est "
-        "actif, à la place de la consigne livrée : c'est ici que se règle la "
-        "lecture des documents photographiés (en-tête imprimé, Impression et "
-        "Plan, liste de médicaments). La langue du gabarit décide de la "
-        "version employée ; vider le champ rétablit la consigne livrée. Le "
-        "mode sans pages garde sa propre introduction.",
+        "actif, à la place de la consigne livrée : c'est ici que se règle ce "
+        "qu'on relève dans les documents photographiés et dans quelle rubrique "
+        "il va (médecin de famille, antécédents, histoire sociale, bilan et "
+        "imagerie), et ce qu'on n'y relève pas. Le statut d'un document — "
+        "jamais l'Impression ni le Plan, un diagnostic lu est un problème "
+        "connu — n'est pas réglable : il est porté par la consigne système du "
+        "dossier et s'applique à tous les modes. La langue du gabarit décide "
+        "de la version employée ; vider le champ rétablit la consigne livrée. "
+        "Le mode sans pages garde sa propre introduction.",
         "Sent with the pages when “Send the pages to the note” is enabled, in "
-        "place of the delivered instruction: this is where the reading of "
-        "photographed documents is tuned (printed header, Impression and "
-        "Plan, medication list). The template's language decides which "
-        "version is used; clearing the field restores the delivered "
-        "instruction. The page-less mode keeps its own introduction.",
+        "place of the delivered instruction: this is where you set what is "
+        "picked up from the photographed documents and which heading it goes "
+        "into (family physician, past history, social history, laboratory and "
+        "imaging), and what is not picked up. A document's status — never the "
+        "Impression or the Plan, a diagnosis read is a known problem — is not "
+        "configurable: the dossier's system instruction carries it for every "
+        "mode. The "
+        "template's language decides which version is used; clearing the "
+        "field restores the delivered instruction. The page-less mode keeps "
+        "its own introduction.",
     ),
     # Une consigne par langue : les libellés se distinguent, l'aide est partagée.
     "set.documents_prompt_fr.label": (

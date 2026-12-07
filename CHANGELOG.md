@@ -2,6 +2,42 @@
 
 Changements livrés, entrées datées. À maintenir à chaque version publiée
 
+## 2026-12-07 — Documents : ce qu'on relève d'un côté, le statut de l'autre
+
+*La consigne des pages avait perdu, en gagnant une liste de contenu, les deux
+règles qui empêchaient un document de remplir l'Impression et de présenter un
+diagnostic lu comme actif. Et le bilan n'y était pas décrit du tout : le modèle
+gardait ce qu'il jugeait « marqué », TIBC compris, ou n'en gardait rien.*
+
+- **Deux textes, deux rôles.** La consigne éditable sous « Documents du dossier »
+  dit **ce qui se relève et dans quelle rubrique** — médecin de famille,
+  antécédents datés, histoire sociale, `Investigation / Laboratoires` et
+  `Imagerie`. Le **statut** (un document ne remplit jamais l'Impression ni le
+  Plan, un diagnostic lu est un problème connu et daté, l'HMA reste la rencontre
+  du jour, la dictée l'emporte en cas de divergence) vit dans le paragraphe de
+  cadrage de `app/llm.py` : il vaut désormais dans les **deux** modes, pages
+  jointes comme bloc de texte relu.
+- **Le bilan : liste fermée par défaut, puis jugement.** Une ligne par analyte
+  **et par date**. Écrites toujours : les analyses de `labs_always_include`
+  (formule sanguine, ions, fonction rénale, calcium, albumine, TSH, B12, HbA1c,
+  syphilis, VIH, urine, cultures). Les autres seulement si l'écart à la
+  référence pèse cliniquement — le drapeau du laboratoire ne verse plus rien à
+  lui seul (`_inclus_par_defaut`) : un TIBC à la limite est marqué et n'apprend
+  rien. `labs_always_exclude` garde le dernier mot.
+- **Pas de ligne de synthèse.** « Reste du bilan sans particularité » et
+  « bilan normal » sont interdits : une valeur non citée est simplement absente.
+  C'est une omission, pas une affirmation sur ce qu'on n'a pas relevé.
+- **Clinique à défaut de médecin.** Aucun médecin nommé sur la page → la
+  clinique GAP remplit le champ du médecin de famille, mention « (GAP) »
+  comprise, et le bloc le dit (`_documents_context`) pour que la note ne la
+  présente jamais comme un médecin.
+- **Alias d'analytes** (`phosphate`, `magnésium`, `HbA1c`, `urine`, `culture`) :
+  sans eux, la liste du médecin ne reconnaissait ni PO4, ni Mg, ni une analyse
+  d'urine imprimée « ECBU ».
+- **Tests** : `tests/test_family_doctor_prompt.py` vérifie que le bloc des pages
+  ne porte plus le statut, que le cadrage système le porte dans les deux modes,
+  et que le drapeau ne suffit plus à verser un résultat.
+
 ## 2026-11-25 — « Texte simple » : les médicaments restent une liste, sans colonnes
 
 *Le bouton « Texte simple » avait hérité du rendu en deux colonnes de la

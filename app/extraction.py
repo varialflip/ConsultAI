@@ -224,11 +224,16 @@ prescriptions d'un document ne s'extraient pas.
 ``pertinence`` vaut ``pertinent``, ``routine`` ou ``anormal``.
 
 Tu n'es pas clinicien, mais une note ne recopie pas un panneau entier. \
-``pertinent`` : ce qu'un médecin citerait — hémoglobine, plaquettes, VGM, \
-globules blancs et différentiel ; créatinine et DFGe ; HbA1c ; INR ; TSH ; \
-tout résultat marqué par le laboratoire. ``anormal`` : hors références \
-imprimées, même sans drapeau. ``routine`` : le reste — sodium, potassium, \
-chlore, bicarbonates, albumine, bilirubine, fer, sérologies négatives.
+``pertinent`` : ce qu'un médecin citerait DANS CETTE NOTE — les analyses \
+qu'il retient toujours quand elles figurent au bilan (formule sanguine, ions, \
+fonction rénale, calcium, albumine, TSH, B12, sérologies demandées, HbA1c, \
+urine, cultures), et toute valeur dont l'écart à la référence imprimée pèse \
+cliniquement (une bilirubine à 90, une INR à 4,5). ``anormal`` : hors \
+références imprimées sans portée clinique (un TIBC ou un fer à la limite) — un \
+classement d'affichage, jamais un laissez-passer. ``routine`` : le reste, \
+c'est-à-dire dans les références et hors de cette liste. Le drapeau du \
+laboratoire n'est pas un critère de pertinence : c'est un fait imprimé, pas un \
+jugement.
 
 Si le tableau donne PLUSIEURS colonnes datées, crée UN item par analyte ET par \
 date : ``date`` porte la date de la colonne, jamais celle du prélèvement \
@@ -474,11 +479,15 @@ plan, recommendations and prescriptions of a document are not extracted.
 ``pertinence`` is ``pertinent``, ``routine`` or ``anormal``.
 
 You are not a clinician, but a note does not copy a whole panel. \
-``pertinent``: what a physician would cite — haemoglobin, platelets, MCV, \
-white cells and differential; creatinine and eGFR; HbA1c; INR; TSH; anything \
-the laboratory flagged. ``anormal``: outside the printed reference range, \
-even without a flag. ``routine``: the rest — sodium, potassium, chloride, \
-bicarbonate, albumin, bilirubin, iron, negative serologies.
+``pertinent``: what a physician would cite IN THIS NOTE — the results he \
+always keeps when they appear in the panel (blood count, electrolytes, renal \
+function, calcium, albumin, TSH, B12, requested serologies, HbA1c, urinalysis, \
+cultures), and any value whose gap from the printed reference carries clinical \
+weight (a bilirubin of 90, an INR of 4.5). ``anormal``: outside the printed \
+reference range without clinical weight (a borderline TIBC or iron) — a \
+display label, never an automatic entry. ``routine``: the rest, that is within \
+range and outside that list. The laboratory flag is not a relevance criterion: \
+it is a printed fact, not a judgement.
 
 If the table gives SEVERAL dated columns, create ONE item per analyte AND per \
 date: ``date`` carries the column's date, never the overall collection date — \
@@ -820,13 +829,10 @@ def _parse(raw: str, motif: str = "") -> dict:
     )
 
 
-#: Marques d'un résultat à retenir, telles qu'IMPRIMÉES par le laboratoire.
-#: On ne juge pas la valeur : on lit le drapeau que le laboratoire a posé.
-_FLAGS_ANORMAUX = {
-    "h", "l", "hh", "ll", "haut", "bas", "eleve", "élevé", "bas", "a", "abn",
-    "anormal", "critique", "crit", "high", "low", "↑", "↓", "▲", "▼", "+", "*",
-}
-
+# Le drapeau imprimé par le laboratoire (« H », « L », ↑…) a cessé de forcer
+# l'inclusion le 2026-12-07 : il dit qu'une valeur sort des références, pas
+# qu'elle mérite d'entrer dans la note (un TIBC à la limite est marqué et ne
+# s'écrit pas). La pertinence se juge (voir ``_inclus_par_defaut``).
 
 #: Groupes d'analytes et leurs noms usuels. Sert à reconnaître ce que le
 #: médecin a écrit au panneau (« na », « creat ») dans ce que la page imprime
@@ -847,6 +853,11 @@ _GROUPES_ANALYTES = {
     "b12": ("b12", "vitamine b12", "cobalamine"),
     "syphilis": ("syphilis", "rpr", "vdrl", "tppa", "tpha"),
     "vih": ("vih", "hiv", "vih-1", "vih 1"),
+    "phosphate": ("phosphate", "phosphore", "po4"),
+    "magnésium": ("magnésium", "magnesium", "mg"),
+    "hba1c": ("hba1c", "a1c", "hémoglobine glyquée", "hemoglobine glyquee"),
+    "urine": ("urine", "ecbu", "analyse d'urine", "nitrites", "bandelette"),
+    "culture": ("culture", "cultures", "antibiogramme"),
 }
 
 
@@ -1088,20 +1099,27 @@ def _inclus_par_defaut(kind: str, champs: dict) -> bool:
 
     Le principe : la note ne recopie pas tout ce qui est lisible. Un bilan de
     trente analytes dont vingt-huit sont normaux n'a pas sa place dans une
-    consultation — mais un résultat marqué n'a pas non plus le droit de
-    disparaître, et décocher TIBC à chaque fois serait une corvée.
+    consultation — mais une valeur qui pèse cliniquement (bilirubine à 90) n'a
+    pas non plus le droit de disparaître, et recocher sodium et TSH à chaque
+    bilan serait une corvée.
 
-    Deux garde-fous, dans cet ordre : le DRAPEAU imprimé par le laboratoire
-    (H, L, ↑, ↓…) force l'inclusion ; sinon c'est le jugement de pertinence du
-    modèle qui décide (``pertinence`` : pertinent / routine / anormal). Le
-    clinicien voit tout, coche et décoche d'un clic.
+    Trois décisions, dans cet ordre : la liste de ce que le médecin veut
+    toujours voir (``labs_always_include``) ; ce qu'il ne veut jamais voir
+    (``labs_always_exclude``), qui garde le dernier mot ; puis le jugement de
+    pertinence du modèle (``pertinence``).
+
+    Le DRAPEAU imprimé par le laboratoire (« H », « L », ↑…) ne décide plus
+    rien (2026-12-07). Il dit qu'une valeur sort des références, pas qu'elle
+    mérite une ligne : un TIBC à la limite est marqué et n'apprend rien au
+    lecteur de la note, alors qu'une bilirubine à 90 change la conduite. Cette
+    frontière est un jugement, et c'est le modèle qui le porte — ``anormal``
+    reste un classement d'affichage, jamais un laissez-passer. Le clinicien
+    voit tout, coche et décoche d'un clic.
 
     Ce qui est décoché reste visible, éditable, et se coche d'un clic — ou de
     « Tout cocher ». Rien n'est perdu ; tout n'est pas versé.
     """
     if kind == "labs":
-        # Le drapeau imprimé l'emporte toujours : un résultat que le
-        # laboratoire a marqué ne peut pas être écarté par un jugement.
         from app import runtime_config
 
         analyte = str(champs.get("analyte") or "").strip()
@@ -1110,20 +1128,14 @@ def _inclus_par_defaut(kind: str, champs: dict) -> bool:
         #    sodium et TSH à chaque bilan.
         if _analytes_retenus(analyte, runtime_config.value("labs_always_include") or ""):
             return True
-        # 2. Drapeau imprimé par le laboratoire : un résultat marqué ne peut
-        #    pas être écarté.
-        flag = str(champs.get("flag") or "").strip().lower()
-        if flag in _FLAGS_ANORMAUX:
-            return True
-        # 3. Ce qu'il ne veut jamais voir : visible et cochable, jamais versé.
+        # 2. Ce qu'il ne veut jamais voir : son veto passe avant tout le
+        #    reste, y compris avant une valeur que le modèle jugerait citable.
         if _analytes_retenus(analyte, runtime_config.value("labs_always_exclude") or ""):
             return False
-        # Liste BLANCHE, pas liste noire : sans jugement de pertinence, on
-        # n'a pas d'avis, et le défaut ne doit pas être de tout verser. La
-        # valeur reste visible et se coche d'un clic.
-        return str(champs.get("pertinence") or "").strip().lower() in (
-            "pertinent", "anormal",
-        )
+        # 3. Liste BLANCHE, pas liste noire : sans jugement de pertinence, on
+        #    n'a pas d'avis, et le défaut ne doit pas être de tout verser. La
+        #    valeur reste visible et se coche d'un clic.
+        return str(champs.get("pertinence") or "").strip().lower() == "pertinent"
     if kind == "other":
         # Là où tombent les en-têtes, les mentions administratives et les
         # restes de mise en page : jamais versé sans un geste.

@@ -3526,15 +3526,17 @@ async def api_generate(
     # Consigne système partagée entre la mise en forme et l'audit « Validation »
     # (la MÊME chaîne, pour que [consigne système + audio] soit un préfixe
     # commun réutilisé par le cache implicite de Gemini — voir CHANGELOG
-    # 2026-08-27). Quand des pages accompagnent la requête, elle porte un
+    # 2026-08-27). Quand des documents accompagnent la requête, elle porte un
     # dernier paragraphe qui délimite la règle « ce qui ne figure pas dans la
-    # dictée est retiré » : les documents en font partie. C'est ce cadrage qui
-    # dispense le message utilisateur de le démentir à chaque bloc.
+    # dictée est retiré » et fixe le statut de ce qu'on y lit (jamais
+    # l'Impression ni le Plan, un diagnostic lu est un problème connu, l'HMA
+    # reste la rencontre du jour). Le cadrage suit les deux modes : les pages
+    # jointes ET le bloc de texte relu.
     system_prompt = llm.build_system_prompt(
         template_row.system_instructions,
         runtime_config.general_prompt(langue),
         langue,
-        documents=bool(documents_pieces),
+        documents=bool(documents_pieces or (documents_block or "").strip()),
     )
 
     try:
@@ -4430,6 +4432,18 @@ def _documents_context(
         "Médecin de famille imprimé en tête du document (à utiliser pour le "
         "champ du même nom) : {valeur}"
     )
+    #: Aucun médecin nommé : une clinique « (GAP) » remplit le champ faute de
+    #: nom, mais la note ne doit pas la présenter comme un médecin. Le libellé
+    #: porte la nuance (2026-12-07).
+    entete_clinique = (
+        "No family physician named on the document; clinic printed in the "
+        "header, to be written in the family-physician field for want of a "
+        "name: {valeur}"
+        if anglais else
+        "Aucun médecin de famille nommé sur le document ; clinique imprimée "
+        "en tête, à écrire dans le champ du médecin de famille faute de "
+        "nom : {valeur}"
+    )
     entete_divergences = (
         "Divergences with the other list (write them as prose right after the "
         "medication list, no heading, no bullets): {texte}"
@@ -4520,14 +4534,21 @@ def _documents_context(
             continue
         _marquer_delais(extraction_stockee)
         if not str(medecin_famille.get("name") or "").strip():
-            # Données antérieures à la résolution : on garde l'en-tête du
-            # document, faute de mieux.
+            # Aucun médecin nommé : l'en-tête du document reste la seule
+            # source. Une clinique « (GAP) » n'est PAS un médecin — elle
+            # remplit le champ faute de nom, et le bloc le dit, pour que la
+            # note ne la présente jamais comme le médecin de famille.
             prescripteur = extraction_stockee.get("prescriber") or {}
             nom_prescripteur = str(prescripteur.get("name") or "").strip()
             if nom_prescripteur:
                 permis = str(prescripteur.get("license") or "").strip()
                 valeur = f"{nom_prescripteur} — permis {permis}" if permis else nom_prescripteur
-                blocs.append(entete_prescripteur.format(valeur=valeur))
+                entete = (
+                    entete_clinique
+                    if str(prescripteur.get("type") or "").strip().lower() == "clinique"
+                    else entete_prescripteur
+                )
+                blocs.append(entete.format(valeur=valeur))
         items = extraction_stockee.get("items", [])
         par_id = {item.get("id"): item for item in items}
         # Liste réconciliée : une ligne dont TOUTES les sources sont décochées

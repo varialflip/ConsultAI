@@ -24,7 +24,10 @@ LA CONSIGNE DES PAGES JOINTES EST ICI AUSSI
 avec les pages jointes (« Envoyer les pages à la note »), éditables dans le
 panneau sous « Documents du dossier ». Le bloc de texte relu garde sa propre
 consigne d'introduction, dans ``app/llm.py`` : les deux modes ne reçoivent pas
-le même contenu et ne peuvent pas partager le même texte.
+le même contenu et ne peuvent pas partager le même texte. Ces consignes disent
+CE QUI SE RELÈVE ; le STATUT d'un document (Impression et Plan, problème connu,
+HMA) est un invariant porté par le cadrage de ``app/llm.py``, valable dans les
+deux modes.
 
 STRUCTURE (réécriture du 2026-08-24)
 ------------------------------------
@@ -395,26 +398,65 @@ Always finish with the items-to-verify section, never omitted:
 #: Consigne envoyée avec les PAGES jointes (« Envoyer les pages à la note »).
 #: Elle ne vaut que pour ce mode : le bloc de texte relu a sa propre
 #: introduction dans ``app/llm.py``, plus courte, parce qu'il ne transporte pas
-#: la page mais une lecture déjà réconciliée. Le texte est recopié tel quel
-#: dans la requête — d'où le soin à y porter : une valeur d'exemple y serait
-#: une donnée que le modèle peut recopier dans la note.
+#: la page mais une lecture déjà réconciliée.
+#:
+#: DEUX TEXTES, DEUX RÔLES (2026-12-07)
+#: ------------------------------------
+#: Ce bloc dit CE QUI SE RELÈVE et DANS QUELLE RUBRIQUE — une préférence de
+#: contenu, réglable par le médecin au panneau. Le STATUT de ce qu'on y lit
+#: (un document ne remplit jamais l'Impression ni le Plan, un diagnostic lu est
+#: un problème connu, l'HMA reste la rencontre du jour) n'est pas ici : il vit
+#: dans le paragraphe de cadrage de ``app/llm.py`` (``documents=True``), parce
+#: qu'il doit tenir dans TOUS les modes, y compris celui qui n'envoie pas de
+#: page. Le 2026-12-07, ce déplacement a retiré du bloc les deux règles de
+#: statut qui y avaient été supprimées au profit d'une liste de contenu.
+#:
+#: La liste des analyses toujours écrites est un DOUBLON assumé du réglage
+#: ``labs_always_include`` (voir ``runtime_config``) : le mode revue l'applique
+#: en cochant, le mode pages ne peut que le lire ici. Les deux listes doivent
+#: rester alignées — c'est la seule redite tolérée dans ce bloc.
+#:
+#: Les exemples (bilirubine à 90, INR à 4,5, TIBC à la limite) sont des VALEURS,
+#: et une valeur d'exemple peut être recopiée : ils ont été ajoutés sciemment le
+#: 2026-12-07, parce que la frontière « peser cliniquement » n'était pas
+#: comprise sans eux. Les règles anti-invention (consigne générale + cadrage
+#: des documents) restent seules juges de ce qui entre dans la note.
 DOCUMENTS_PROMPT_FR = (
-    "LES PAGES CI-JOINTES SONT LES DOCUMENTS DU DOSSIER — place dans "
+    "LES PAGES CI-JOINTES SONT LES DOCUMENTS DU DOSSIER — recopie dans "
     "la rubrique correspondante ce qu'elles portent, tel qu'imprimé, "
-    "sans rien ajouter.\n"
-    "L'EN-TÊTE IMPRIMÉ nomme le médecin de famille et son numéro de "
-    "pratique : écris-les dans le champ du gabarit prévu pour lui. Si "
-    "la dictée nomme explicitement un autre médecin de famille, la "
-    "dictée l'emporte : un seul nom. Une clinique reste une "
-    "clinique.\n"
-    "Un document du dossier ne remplit JAMAIS l'Impression ni le "
-    "Plan : il décrit ce qui précède la rencontre. Un diagnostic lu "
-    "dans une consultation ou un résumé de séjour est un problème "
-    "CONNU — il va aux antécédents, au présent et daté, jamais "
-    "« résolu », « guéri » ni « antécédent de » quand le document ne "
-    "le dit pas ; l'ancienneté du document ne le rend jamais "
-    "résolu.\n"
-    "LISTE DE MÉDICAMENTS IMPRIMÉE (DSQ) — elle se LIT, elle ne se "
+    "sans rien compléter.\n"
+    "CE QUI SE RELÈVE, ET OÙ :\n"
+    "- Médecin de famille : nom et numéro de pratique de l'en-tête "
+    "imprimé, au champ prévu. Aucun médecin nommé → la clinique GAP "
+    "s'y écrit telle quelle, mention « (GAP) » comprise. Une dictée "
+    "qui nomme explicitement un médecin l'emporte : un seul nom.\n"
+    "- Antécédents : une ligne pointée par problème lu dans une "
+    "consultation ou un résumé, datée de l'année du document, détail "
+    "imprimé en fin de ligne.\n"
+    "- Histoire sociale : milieu de vie, soutien et services à "
+    "domicile, autonomie fonctionnelle, inquiétudes des proches. "
+    "Habitudes de vie : tabac, alcool.\n"
+    "- Investigation / Laboratoires — une ligne pointée par analyte "
+    "ET par date ; deux colonnes datées = deux faits, jamais "
+    "fusionnés :\n"
+    "  · ces analyses s'écrivent toujours, normales ou non : GB, Hb, "
+    "VGM, Plt, Na, K, Créat (+ DFGe), PO4, Mg, Ca, albumine, TSH, "
+    "B12, syphilis, VIH, HbA1c, urine (nitrites, GB), cultures ;\n"
+    "  · les autres ne s'écrivent que si l'écart à la référence pèse "
+    "cliniquement ici — une bilirubine à 90 ou une INR à 4,5, oui ; "
+    "un TIBC ou un fer à la limite, non ;\n"
+    "  · aucune ligne de synthèse (« bilan normal », « reste du bilan "
+    "sans particularité ») : une valeur non citée est simplement "
+    "absente — le silence vaut mieux qu'une affirmation ;\n"
+    "  · valeur telle qu'imprimée, avec son unité et son drapeau ; "
+    "une valeur illisible s'écrit « [illisible] » et se signale en "
+    "Corrections ;\n"
+    "  · avant de rendre la note, recompte : chaque analyse de cette "
+    "liste, présente sur les pages, y figure-t-elle ?\n"
+    "- Investigation / Imagerie : une ligne par rapport — type "
+    "d'examen, date, conclusion imprimée en 2 à 4 lignes ; plusieurs "
+    "pages d'un même rapport = un seul item.\n"
+    "\nLISTE DE MÉDICAMENTS IMPRIMÉE (DSQ) — elle se LIT, elle ne se "
     "recopie pas :\n"
     "- La dose écrite est celle PRISE à chaque administration : la "
     "fraction ou le nombre pris multiplie la force du comprimé ou de "
@@ -441,20 +483,39 @@ DOCUMENTS_PROMPT_FR = (
 )
 
 DOCUMENTS_PROMPT_EN = (
-    "THE ATTACHED PAGES ARE THE DOSSIER'S DOCUMENTS — put what they "
-    "carry under the matching heading, as printed, adding nothing.\n"
-    "THE PRINTED HEADER names the family physician and their practice "
-    "number: write them into the layout field meant for the family "
-    "physician. If the dictation explicitly names another family "
-    "physician, the dictation prevails: one name. A clinic stays a "
-    "clinic.\n"
-    "A dossier document NEVER fills the Impression or the Plan: it "
-    "describes what precedes the encounter. A diagnosis read in a "
-    "consultation or discharge summary is a KNOWN problem — it goes "
-    "to past medical history, in the present and dated, never "
-    "\"resolved\", \"cured\" or \"history of\" when the document does "
-    "not say so; the age of the document never makes it resolved.\n"
-    "PRINTED MEDICATION LIST (DSQ) — it is READ, not copied:\n"
+    "THE ATTACHED PAGES ARE THE DOSSIER'S DOCUMENTS — copy what they "
+    "carry into the matching heading, as printed, adding nothing.\n"
+    "WHAT TO PICK UP, AND WHERE:\n"
+    "- Family physician: name and practice number from the printed "
+    "header, into the field meant for it. No physician named → the "
+    "GAP clinic goes there as printed, \"(GAP)\" included. A "
+    "dictation naming another physician explicitly prevails: one "
+    "name.\n"
+    "- Past history: one bullet per problem read in a consultation or "
+    "discharge summary, dated by the document's year, printed detail "
+    "at the end of the line.\n"
+    "- Social history: living setting, support and home services, "
+    "functional autonomy, relatives' concerns. Lifestyle: tobacco, "
+    "alcohol.\n"
+    "- Investigation / Laboratory — one bullet per analyte AND per "
+    "date; two dated columns = two facts, never merged:\n"
+    "  · these results are always written, normal or not: WBC, Hb, "
+    "MCV, Plt, Na, K, Creat (+ eGFR), PO4, Mg, Ca, albumin, TSH, B12, "
+    "syphilis, HIV, HbA1c, urinalysis (nitrites, WBC), cultures;\n"
+    "  · the others are written only when the gap from the reference "
+    "carries clinical weight here — a bilirubin of 90 or an INR of "
+    "4.5, yes; a borderline TIBC or iron, no;\n"
+    "  · no summary line (\"normal panel\", \"remainder "
+    "unremarkable\"): an uncited value is simply absent — silence "
+    "beats a claim;\n"
+    "  · value as printed, with its unit and flag; an illegible value "
+    "reads \"[illisible]\" and is flagged under Corrections;\n"
+    "  · before returning the note, recount: does every result of "
+    "this list that appears on the pages figure in it?\n"
+    "- Investigation / Imaging: one line per report — study, date, "
+    "printed conclusion in 2 to 4 lines; several pages of one report "
+    "= a single item.\n"
+    "\nPRINTED MEDICATION LIST (DSQ) — it is READ, not copied:\n"
     "- The dose written is the one TAKEN at each administration: the "
     "fraction or number taken multiplies the tablet's or capsule's "
     "strength, and units taken together add up. The printed "

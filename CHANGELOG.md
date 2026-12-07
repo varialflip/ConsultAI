@@ -28,8 +28,8 @@ refusait une image de 48 Mpx, l'original partait tel quel au serveur.*
   formats qu'il ignore (HEIC hors Safari). Dans ce cas l'original partait au
   serveur — deux clichés suffisaient à tout faire échouer. Le repli décode,
   applique l'EXIF et redimensionne comme la voie rapide. Une photo que le
-  navigateur ne sait vraiment pas décoder est **nommée** à la prise de vue,
-  plus au moment de l'envoi.
+  navigateur ne sait vraiment pas décoder est **nommée** — à la prise de vue,
+  ou à l'envoi pour une prise déjà en file.
 - **Toiles libérées** : chaque canvas est vidé après encodage (3072 px garde
   ~28 Mo de pixels) ; trois photos suffisaient sinon à faire tomber un
   téléphone d'entrée de gamme.

@@ -9260,7 +9260,11 @@
       const limite = Math.floor(
         (state.documentsLimitMb || 25) * 1024 * 1024 * DOC_SEND_FILL
       );
-      const envoi = rows.map((row) => ({ name: row.name || 'photo.jpg', blob: row.blob }));
+      const envoi = rows.map((row) => ({
+        name: row.name || 'photo.jpg',
+        type: row.type || 'image/jpeg',
+        blob: row.blob,
+      }));
       let total = envoi.reduce((n, entree) => n + entree.blob.size, 0);
       if (total > limite) {
         // Le lot déborde la limite serveur : on resserre les pages plutôt que
@@ -9271,7 +9275,17 @@
         for (const entree of envoi) {
           if (entree.blob.size <= parPage) continue;
           const reduit = await encodeWithin(entree.blob, parPage);
-          if (reduit) entree.blob = reduit;
+          if (!reduit) {
+            // Une page qui reste énorme ET que le navigateur ne décode pas :
+            // c'est un format qu'il ne sait pas lire, pas un lot trop lourd.
+            // Le cas existe encore pour les prises déjà en file avant cette
+            // version, qui avaient gardé l'original faute de conversion.
+            if (entree.type !== 'application/pdf') {
+              throw new Error(T('doc.unreadable', { name: entree.name }));
+            }
+            continue;
+          }
+          entree.blob = reduit;
         }
         total = envoi.reduce((n, entree) => n + entree.blob.size, 0);
         if (total > limite) {

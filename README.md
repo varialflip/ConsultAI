@@ -1666,6 +1666,23 @@ tableau qui continue — et le facture **258 jetons par page**, quel que soit le
 format d'origine. Une photo envoyée seule comme image coûterait ~3 000 jetons
 pour le même contenu.
 
+**Le poids du lot se voit et se règle avant l'envoi.** Chaque photo est ramenée
+à 3072 px de côté long en JPEG (0,85) par le navigateur — la résolution que le
+modèle affiche pour une page. La barre des prises affiche le nombre de pages
+**et le poids du lot** ; si ce poids dépasse `MAX_DOCUMENT_MB` (25 par défaut,
+`/api/config` le transmet), les pages sont **réencodées une à une** avant de
+partir : d'abord la qualité (0,75 puis 0,66), ensuite la résolution (2560,
+2304, plancher 2048 px) — jamais l'inverse, un petit caractère de posologie se
+perd plus vite en résolution qu'en compression. Un lot ordinaire garde donc
+ses 3072 px à 0,85 ; un dossier de vingt pages photographié avec un capteur
+récent tient sous la limite au prix d'un réencodage. Si même le plancher ne
+suffit pas, le lot est **refusé avant le téléversement**, avec le nombre de
+pages et le poids à retirer : le serveur répondrait de toute façon 413 après
+l'attente. Une photo que le navigateur ne sait pas décoder (HEIC hors Safari,
+image trop grande pour `createImageBitmap`) est convertie par un repli
+`<img>` — sans lui, l'original partait tel quel et deux clichés d'un téléphone
+de 48 Mpx faisaient échouer tout le lot.
+
 **Le modèle segmente, le code vérifie.** C'est le modèle qui décide combien de
 documents distincts contiennent les pages, leur type (médicaments, antécédents,
 laboratoire, imagerie, autre) et les pages de chacun. En revanche la

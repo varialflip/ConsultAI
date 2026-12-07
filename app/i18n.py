@@ -403,8 +403,28 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "en attente d'envoi — rien n'est parti au serveur",
         "waiting to be sent — nothing has reached the server yet",
     ),
+    "doc.pending_count": (
+        "{pages} page(s) · {size} Mo",
+        "{pages} page(s) · {size} MB",
+    ),
     "doc.send": ("Envoyer", "Send"),
     "doc.sending": ("Envoi…", "Sending…"),
+    "doc.compressing": (
+        "Compression des pages…",
+        "Compressing pages…",
+    ),
+    "doc.too_large_batch": (
+        "Lot trop lourd : {pages} pages pour {size} Mo — la limite d'un envoi "
+        "est de {limit} Mo. Retirez des pages, ou envoyez-les en deux lots.",
+        "Batch too heavy: {pages} pages for {size} MB — a single upload is "
+        "limited to {limit} MB. Remove some pages, or send them in two batches.",
+    ),
+    "doc.unreadable": (
+        "Photo illisible : {name}. Ce navigateur ne sait pas la convertir — "
+        "reprenez-la, ou importez-la en JPEG.",
+        "Unreadable photo: {name}. This browser cannot convert it — retake "
+        "it, or import it as a JPEG.",
+    ),
     "doc.clear": ("Tout retirer", "Clear all"),
     "doc.send_failed": ("Envoi impossible :", "Could not send:"),
     "doc.extract_failed": ("Lecture impossible :", "Could not read:"),

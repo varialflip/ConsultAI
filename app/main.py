@@ -1545,6 +1545,12 @@ async def api_config(request: Request):
         # « Correction des médicaments » : réglage admin global.
         "dictation_grounding": _med_grounding_on(),
         "max_audio_mb": settings.max_audio_mb,
+        #: Limite d'un envoi de documents (photos d'un même lot, assemblées en
+        #: un PDF). Le client s'en sert pour resserrer le lot AVANT l'envoi :
+        #: un téléphone récent produit des pages qui la dépassent à quelques
+        #: dizaines de prises, et un 413 après le téléversement ne dit pas
+        #: quoi retirer.
+        "max_document_mb": settings.max_document_mb,
         "is_template_admin": user.is_template_admin,
         #: L'utilisateur courant : le client en a besoin pour reconnaître ses
         #: gabarits personnels (``owner``) parmi la liste des gabarits.

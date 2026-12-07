@@ -2,6 +2,38 @@
 
 Changements livrés, entrées datées. À maintenir à chaque version publiée
 
+## 2026-12-07 — Documents : un lot trop lourd se resserre, il ne casse plus
+
+*Un téléphone récent produit des pages de 2 à 3 Mo : quinze prises atteignaient
+la limite d'envoi, et le lot entier échouait en 413 après le téléversement —
+« Document trop volumineux », alors que rien n'était trop gros sur l'appareil.
+Un cas plus silencieux existait aussi : quand le décodeur rapide du navigateur
+refusait une image de 48 Mpx, l'original partait tel quel au serveur.*
+
+- **Le poids du lot s'affiche** dans la barre des prises (« 18 page(s) ·
+  24 Mo ») : c'est lui qui décide si l'envoi passe, et il n'était visible nulle
+  part avant le clic.
+- **Réencodage avant l'envoi**, seulement quand le lot dépasse
+  `MAX_DOCUMENT_MB` (transmis par `/api/config`) : page par page, d'abord la
+  qualité (0,75 puis 0,66), ensuite la résolution (2560, 2304, plancher
+  2048 px). Les paliers commencent par la qualité parce qu'un petit caractère
+  de posologie se perd plus vite en résolution qu'en compression. Un lot
+  ordinaire garde ses 3072 px à 0,85 ; un dossier de vingt pages tient
+  maintenant sous la limite.
+- **Refus avant le téléversement** quand même le plancher ne suffit pas :
+  message avec le nombre de pages et le poids à retirer, au lieu du 413 du
+  serveur après l'attente. Les prises restent dans IndexedDB.
+- **Repli de décodage par `<img>`** : `createImageBitmap` échoue sur les
+  images très grandes (48 Mpx et plus, surtout sur un téléphone) et sur les
+  formats qu'il ignore (HEIC hors Safari). Dans ce cas l'original partait au
+  serveur — deux clichés suffisaient à tout faire échouer. Le repli décode,
+  applique l'EXIF et redimensionne comme la voie rapide. Une photo que le
+  navigateur ne sait vraiment pas décoder est **nommée** à la prise de vue,
+  plus au moment de l'envoi.
+- **Toiles libérées** : chaque canvas est vidé après encodage (3072 px garde
+  ~28 Mo de pixels) ; trois photos suffisaient sinon à faire tomber un
+  téléphone d'entrée de gamme.
+
 ## 2026-12-07 — Documents : ce qu'on relève d'un côté, le statut de l'autre
 
 *La consigne des pages avait perdu, en gagnant une liste de contenu, les deux

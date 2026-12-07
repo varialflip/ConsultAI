@@ -955,6 +955,9 @@
     //: comprise). La note de génération ne lit que les éléments cochés.
     documents: [],
     documentsBusy: false,
+    //: Limite d'un envoi de documents, lue dans /api/config (Mo). Le lot est
+    //: resserré sous cette limite avant de partir — voir sendPendingDocuments.
+    documentsLimitMb: 25,
     extractingId: null,
     recording: false,
     paused: false,
@@ -7792,6 +7795,9 @@
     state.secondPass = Boolean(config.second_pass) && state.verificationCapable;
     // « Correction des médicaments » : réglage admin global.
     state.medGroundingOn = Boolean(config.dictation_grounding);
+    if (config.max_document_mb) {
+      state.documentsLimitMb = Number(config.max_document_mb) || 25;
+    }
     updateActionButtons();
     updateBypassSttNotice();
     renderLanguageChoices(config.languages, config.language || LANG);
@@ -8667,6 +8673,14 @@
   //: (258 jetons) et affichée jusqu'à 3072 px : descendre plus bas ne gagne
   //: rien et perd les petits caractères d'une posologie.
   const DOC_MAX_SIDE = 3072;
+  //: Plancher de résolution quand un lot doit être resserré pour tenir sous la
+  //: limite d'envoi. En deçà, une page de posologie perd ses petits caractères :
+  //: mieux vaut refuser le lot et laisser l'usager l'envoyer en deux fois.
+  const DOC_MIN_SIDE = 2048;
+  //: Part de la limite serveur (`MAX_DOCUMENT_MB`) qu'un lot s'autorise. Un
+  //: téléphone récent produit des pages de 2 à 3 Mo à 3072 px : quinze pages
+  //: suffisaient déjà à dépasser 25 Mo. Voir `encodeWithin`.
+  const DOC_SEND_FILL = 0.95;
   let docDbPromise = null;
 
   function openDocDb() {
@@ -8737,24 +8751,119 @@
     },
   };
 
-  /** Redimensionne une photo en JPEG, orientation EXIF appliquée. */
-  async function documentToJpeg(file) {
+  /**
+   * Décode une photo, orientation EXIF appliquée.
+   *
+   * ``createImageBitmap`` est la voie rapide, mais il échoue sur les images
+   * très grandes (un capteur de 48 Mpx et plus dépasse la mémoire qu'il
+   * s'autorise, surtout sur un téléphone) et sur les formats qu'il ne connaît
+   * pas (HEIC hors Safari). Le repli par ``<img>`` décode hors du fil
+   * principal, applique l'EXIF de lui-même et couvre ces deux cas.
+   *
+   * Sans ce repli, l'original partait tel quel au serveur : deux photos d'un
+   * téléphone récent dépassaient la limite d'envoi et tout le lot échouait en
+   * 413, avec un message qui parlait de « document trop volumineux » alors
+   * que rien n'était trop gros sur le téléphone — seulement pas converti.
+   *
+   * Renvoie null quand le navigateur ne sait pas décoder le fichier : mieux
+   * vaut le dire tout de suite que d'envoyer des octets que le serveur
+   * refusera après l'attente du téléversement.
+   */
+  async function decodePhoto(file) {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-      const echelle = Math.min(1, DOC_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-      const largeur = Math.max(1, Math.round(bitmap.width * echelle));
-      const hauteur = Math.max(1, Math.round(bitmap.height * echelle));
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        draw(ctx, largeur, hauteur) { ctx.drawImage(bitmap, 0, 0, largeur, hauteur); },
+        release() { if (bitmap.close) bitmap.close(); },
+      };
+    } catch (_) { /* repli ci-dessous */ }
+    if (!window.URL || !URL.createObjectURL) return null;
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.src = url;
+    try {
+      await image.decode();
+    } catch (_) {
+      URL.revokeObjectURL(url);
+      return null;
+    }
+    return {
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      draw(ctx, largeur, hauteur) { ctx.drawImage(image, 0, 0, largeur, hauteur); },
+      release() { URL.revokeObjectURL(url); },
+    };
+  }
+
+  /** Redimensionne une photo en JPEG, orientation EXIF appliquée. */
+  async function documentToJpeg(file) {
+    const photo = await decodePhoto(file);
+    if (!photo) return null;
+    try {
+      const echelle = Math.min(1, DOC_MAX_SIDE / Math.max(photo.width, photo.height));
+      const largeur = Math.max(1, Math.round(photo.width * echelle));
+      const hauteur = Math.max(1, Math.round(photo.height * echelle));
       const canvas = document.createElement('canvas');
       canvas.width = largeur;
       canvas.height = hauteur;
-      canvas.getContext('2d').drawImage(bitmap, 0, 0, largeur, hauteur);
-      if (bitmap.close) bitmap.close();
+      photo.draw(canvas.getContext('2d'), largeur, hauteur);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-      return blob || file;
-    } catch (_) {
-      // createImageBitmap absent ou refusé : le serveur refusera un format
-      // inattendu plutôt que d'inventer une conversion.
-      return file;
+      // Une toile de 3072 px garde ~28 Mo de pixels : on la vide tout de
+      // suite, sinon trois photos suffisent à faire tomber un téléphone.
+      canvas.width = 0;
+      canvas.height = 0;
+      return blob;
+    } finally {
+      photo.release();
+    }
+  }
+
+  /**
+   * Ré-encode une page pour qu'elle tienne sous ``maxBytes``.
+   *
+   * On ne touche à la qualité que lorsque le lot déborde, et par paliers : la
+   * plupart des envois gardent les 3072 px à 0,85. Les paliers commencent par
+   * la qualité — les petits caractères d'une posologie se perdent plus vite en
+   * résolution qu'en compression — et ne descendent qu'ensuite en taille,
+   * jamais sous ``DOC_MIN_SIDE``.
+   *
+   * Les paliers sont parcourus dans l'ordre et on renvoie le premier qui
+   * tient ; à défaut, le plus petit obtenu (l'appelant tranche alors).
+   */
+  async function encodeWithin(blob, maxBytes) {
+    const photo = await decodePhoto(blob);
+    if (!photo) return null;
+    const paliers = [
+      [DOC_MAX_SIDE, 0.85],
+      [DOC_MAX_SIDE, 0.75],
+      [DOC_MAX_SIDE, 0.66],
+      [2560, 0.72],
+      [2304, 0.68],
+      [DOC_MIN_SIDE, 0.66],
+    ];
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    let plusPetit = null;
+    try {
+      for (const [cote, qualite] of paliers) {
+        const echelle = Math.min(1, cote / Math.max(photo.width, photo.height));
+        const largeur = Math.max(1, Math.round(photo.width * echelle));
+        const hauteur = Math.max(1, Math.round(photo.height * echelle));
+        canvas.width = largeur;
+        canvas.height = hauteur;
+        photo.draw(ctx, largeur, hauteur);
+        const encode = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', qualite));
+        if (!encode) continue;
+        if (!plusPetit || encode.size < plusPetit.size) plusPetit = encode;
+        if (encode.size <= maxBytes) return encode;
+      }
+      return plusPetit;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+      photo.release();
     }
   }
 
@@ -9038,6 +9147,10 @@
       // L'image du flux est déjà un JPEG à la bonne taille : la repasser dans
       // documentToJpeg la ré-encoderait une deuxième fois (0,92 → 0,85).
       const jpeg = CAPTURE_DEPUIS_FLUX ? blob : await documentToJpeg(blob);
+      if (!jpeg) {
+        toast(T('doc.unreadable', { name: 'photo.jpg' }), 'error');
+        return;
+      }
       await pendingDocs.put({
         id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()),
         createdAt: Date.now(),
@@ -9057,7 +9170,17 @@
     if (!fichiers.length) return;
     for (const fichier of fichiers) {
       const estPdf = (fichier.type || '').toLowerCase() === 'application/pdf';
-      const blob = estPdf ? fichier : await documentToJpeg(fichier);
+      let blob = fichier;
+      if (!estPdf) {
+        blob = await documentToJpeg(fichier);
+        if (!blob) {
+          // Rien n'est mis en file : un fichier que le navigateur ne sait pas
+          // décoder échouerait de toute façon à l'envoi, avec un message qui
+          // ne dirait pas de quel fichier il s'agit.
+          toast(T('doc.unreadable', { name: fichier.name || T('doc.photo') }), 'error');
+          continue;
+        }
+      }
       await pendingDocs.put({
         id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()),
         createdAt: Date.now(),
@@ -9080,7 +9203,15 @@
       return;
     }
     zone.classList.remove('hidden');
-    $('documentsPendingCount').textContent = rows.length;
+    // Le compte porte aussi le poids du lot : c'est lui qui décide si l'envoi
+    // passera, et l'usager n'a aucun autre moyen de le voir avant de cliquer.
+    const octets = rows.reduce((n, row) => n + (row.blob ? row.blob.size : 0), 0);
+    $('documentsPendingCount').textContent = T('doc.pending_count', {
+      pages: rows.length,
+      size: (octets / (1024 * 1024)).toLocaleString(LOCALE, {
+        maximumFractionDigits: octets < 10 * 1024 * 1024 ? 1 : 0,
+      }),
+    });
     liste.innerHTML = '';
     rows.forEach((row) => {
       const url = URL.createObjectURL(row.blob);
@@ -9126,8 +9257,35 @@
     if (bouton) { bouton.disabled = true; bouton.textContent = T('doc.sending'); }
     try {
       const consultationId = state.consultationId || await ensureConsultation();
+      const limite = Math.floor(
+        (state.documentsLimitMb || 25) * 1024 * 1024 * DOC_SEND_FILL
+      );
+      const envoi = rows.map((row) => ({ name: row.name || 'photo.jpg', blob: row.blob }));
+      let total = envoi.reduce((n, entree) => n + entree.blob.size, 0);
+      if (total > limite) {
+        // Le lot déborde la limite serveur : on resserre les pages plutôt que
+        // de laisser le téléversement échouer en 413 après l'attente (et sans
+        // que les prises soient perdues : elles restent en IndexedDB).
+        if (bouton) bouton.textContent = T('doc.compressing');
+        const parPage = Math.max(256 * 1024, Math.floor(limite / envoi.length));
+        for (const entree of envoi) {
+          if (entree.blob.size <= parPage) continue;
+          const reduit = await encodeWithin(entree.blob, parPage);
+          if (reduit) entree.blob = reduit;
+        }
+        total = envoi.reduce((n, entree) => n + entree.blob.size, 0);
+        if (total > limite) {
+          // Même au plancher, le lot ne tient pas : le dire AVANT d'envoyer,
+          // avec ce qu'il faut retirer pour que ça passe.
+          throw new Error(T('doc.too_large_batch', {
+            pages: envoi.length,
+            size: (total / (1024 * 1024)).toLocaleString(LOCALE, { maximumFractionDigits: 0 }),
+            limit: state.documentsLimitMb || 25,
+          }));
+        }
+      }
       const form = new FormData();
-      rows.forEach((row) => form.append('files', row.blob, row.name || 'photo.jpg'));
+      envoi.forEach((entree) => form.append('files', entree.blob, entree.name));
       const stored = await api(`/api/consultations/${consultationId}/documents`, {
         method: 'POST',
         body: form,

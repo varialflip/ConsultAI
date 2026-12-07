@@ -2,6 +2,26 @@
 
 Changements livrés, entrées datées. À maintenir à chaque version publiée
 
+## 2026-12-07 — Note : les pages vont au modèle jusqu'à 40 Mo, pas 15
+
+*Le réglage « Envoyer les pages à la note » abandonnait les pages au-delà de
+15 Mo et retombait sur le texte relu. Or les dossiers de cette clinique font
+15 à 25 Mo : les plus gros — donc ceux où la liste de médicaments compte le
+plus — étaient lus en texte, sans que rien ne le dise à l'écran.*
+
+- **Plafond mesuré, pas documenté.** Sonde sur le Vertex de l'instance, même
+  chemin que la note : 22 pages / 46,9 Mo passent, 24 pages / 51,2 Mo sont
+  refusées en `400 INVALID_ARGUMENT`. Le vrai plafond est ~50 Mo ; les 20 Mo
+  de la documentation qui avaient motivé « 15 Mo avec marge » valent pour
+  l'API publique, pas pour Vertex.
+- **`MAX_PAGES_INLINE` : 15 → 40 Mo.** Couvre tout envoi unitaire
+  (`MAX_DOCUMENT_MB = 25`) et laisse la place à l'audio et à la consigne.
+  Le repli sur le texte relu ne joue plus que pour un dossier de plusieurs
+  documents qui dépasse 40 Mo.
+- Conséquence pour la passe de lecture : sur un dossier d'un seul document,
+  les pages partent maintenant à la note — la lecture des documents ne sert
+  plus qu'à l'onglet Documents.
+
 ## 2026-12-07 — Documents : un lot trop lourd se resserre, il ne casse plus
 
 *Un téléphone récent produit des pages de 2 à 3 Mo : quinze prises atteignaient

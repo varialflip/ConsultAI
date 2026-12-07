@@ -4338,9 +4338,15 @@ def _refresh_med_merge(db: Session, consultation: Consultation) -> None:
     db.commit()
 
 
-#: Limite d'envoi « en ligne » d'une requête Gemini : au-delà, le service
-#: refuse la pièce jointe. Marge gardée sous les 20 Mo documentés.
-MAX_PAGES_INLINE = 15 * 1024 * 1024
+#: Limite d'envoi « en ligne » des pages jointes à la note. Mesurée sur le
+#: Vertex de l'instance (2026-12-07), même chemin que la note : 22 pages /
+#: 46,9 Mo passent, 24 pages / 51,2 Mo sont refusées en 400 INVALID_ARGUMENT.
+#: Le plafond réel est donc ~50 Mo, pas les 20 Mo documentés qui avaient fait
+#: choisir 15 Mo — cette marge coupait justement les dossiers de 15 à 25 Mo,
+#: les plus courants ici, et la note retombait sans le dire sur le texte relu.
+#: 40 Mo laisse la place à l'audio et à la consigne, et couvre tout envoi
+#: unitaire (MAX_DOCUMENT_MB = 25) ; au-delà, le repli sur le texte reste.
+MAX_PAGES_INLINE = 40 * 1024 * 1024
 
 
 def _note_pages_on() -> bool:

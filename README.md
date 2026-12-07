@@ -1748,10 +1748,14 @@ modèle voit la mise en page — deux ordonnances du même médicament, colonne
 suffit à générer** : « Mettre en forme » s'active sur la seule présence du
 dossier, et le garde-fou serveur (ni dictée, ni audio, ni document) ne
 s'applique plus. L'arbitrage se fait à la relecture de la note, et chaque
-régénération renvoie les pages (~250 jetons par page). Au-delà de 40 Mo de pages (mesuré : le service en accepte ~50 Mo,
-22 pages / 46,9 Mo passent, 24 pages / 51,2 Mo sont refusées), la note
-retombe sur le texte relu : une note sans médicaments serait pire qu'une
-note avec la liste relue. Le mode n'est effectif que si le fournisseur actif
+régénération renvoie les pages (~250 jetons par page). Le plafond du fournisseur porte sur la **requête entière** et c'est la
+**taille** qui tranche, pas le nombre de pages : mesuré sur l'instance,
+235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo sont refusées (400
+`INVALID_ARGUMENT`) — le plafond réel est 50 Mio, pas les 20 Mo
+documentés. Le budget des pages est donc de 40 Mo, **diminué de l'audio**
+quand la dictée est envoyée au modèle avec la note (11 Mo au plus lourd
+observé). Au-delà, la note retombe sur le texte relu : une note sans
+médicaments serait pire qu'une note avec la liste relue. Le mode n'est effectif que si le fournisseur actif
 sait lire un PDF — avec un autre fournisseur, les pages ne partent pas et le
 bloc de texte relu reste la source.
 

@@ -3521,7 +3521,12 @@ async def api_generate(
     documents_block = _documents_context(db, payload.consultation_id, template_row.language)
     documents_pieces: List[Tuple[bytes, str]] = []
     if _note_pages_on():
-        documents_pieces = _documents_attachments(db, payload.consultation_id)
+        # La limite du fournisseur porte sur la requête entière : l'audio
+        # (dictée envoyée directement au modèle) est déjà dans le message, sa
+        # taille se retire donc du budget des pages — sinon un dossier de
+        # 40 Mo avec une dictée de 11 Mo partait en 400.
+        budget_pages = MAX_PAGES_INLINE - (len(audio_payload[0]) if audio_payload else 0)
+        documents_pieces = _documents_attachments(db, payload.consultation_id, budget_pages)
         if documents_pieces:
             documents_block = ""
             logger.info(
@@ -4338,14 +4343,17 @@ def _refresh_med_merge(db: Session, consultation: Consultation) -> None:
     db.commit()
 
 
-#: Limite d'envoi « en ligne » des pages jointes à la note. Mesurée sur le
-#: Vertex de l'instance (2026-12-07), même chemin que la note : 22 pages /
-#: 46,9 Mo passent, 24 pages / 51,2 Mo sont refusées en 400 INVALID_ARGUMENT.
-#: Le plafond réel est donc ~50 Mo, pas les 20 Mo documentés qui avaient fait
-#: choisir 15 Mo — cette marge coupait justement les dossiers de 15 à 25 Mo,
-#: les plus courants ici, et la note retombait sans le dire sur le texte relu.
-#: 40 Mo laisse la place à l'audio et à la consigne, et couvre tout envoi
-#: unitaire (MAX_DOCUMENT_MB = 25) ; au-delà, le repli sur le texte reste.
+#: Budget des pages jointes à la note. Le plafond du fournisseur porte sur la
+#: REQUÊTE ENTIÈRE (pages + audio + consigne) : mesuré sur le Vertex de
+#: l'instance (2026-12-07), 235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo
+#: sont refusées en 400 INVALID_ARGUMENT — c'est la taille qui tranche, pas le
+#: nombre de pages (235 pages passent, 24 échouent). Le plafond réel est
+#: 50 Mio (~52,4 Mo), pas les 20 Mo documentés qui avaient fait choisir 15 Mo :
+#: cette marge coupait justement les dossiers de 15 à 25 Mo, les plus courants
+#: ici, et la note retombait sans le dire sur le texte relu.
+#: 40 MiB budgétés pour les pages laissent la place à l'audio (11 Mo mesuré au
+#: plus lourd) et à la consigne ; la part réellement accordée aux pages est
+#: réduite d'autant quand une dictée accompagne la note — voir api_generate.
 MAX_PAGES_INLINE = 40 * 1024 * 1024
 
 
@@ -4364,18 +4372,20 @@ def _note_pages_on() -> bool:
     )
 
 
-def _documents_attachments(db: Session, consultation_id: Optional[int]) -> List[Tuple[bytes, str]]:
+def _documents_attachments(
+    db: Session, consultation_id: Optional[int], budget: int = MAX_PAGES_INLINE
+) -> List[Tuple[bytes, str]]:
     """
     Les pages des documents, telles quelles, pour la note.
 
     Réglage « Envoyer les pages à la note » : le modèle reçoit le PDF au lieu
     du bloc de texte relu, et voit donc la mise en page (deux ordonnances du
-    même médicament, colonne « Dernière délivrance »). Au-delà de la limite
-    d'envoi en ligne, on rend une liste vide : l'appelant retombe sur le texte
-    relu — une note sans médicaments serait pire qu'une note avec la liste
-    relue.
+    même médicament, colonne « Dernière délivrance »). Au-delà du budget
+    d'envoi en ligne — partagé avec l'audio, voir api_generate — on rend une
+    liste vide : l'appelant retombe sur le texte relu. Une note sans
+    médicaments serait pire qu'une note avec la liste relue.
     """
-    if not consultation_id:
+    if not consultation_id or budget <= 0:
         return []
     pieces: List[Tuple[bytes, str]] = []
     total = 0
@@ -4386,9 +4396,10 @@ def _documents_attachments(db: Session, consultation_id: Optional[int]) -> List[
         except OSError:
             logger.warning("Note : document %s illisible, ignoré", document.id)
             continue
-        if total + len(donnees) > MAX_PAGES_INLINE:
+        if total + len(donnees) > budget:
             logger.warning(
-                "Note : pages trop lourdes (%d octets lus), retour au texte relu", total)
+                "Note : pages trop lourdes (%d octets lus, budget %d), retour "
+                "au texte relu", total, budget)
             return []
         pieces.append((donnees, document.mime_type))
         total += len(donnees)

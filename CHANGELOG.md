@@ -10,14 +10,17 @@ Changements livrés, entrées datées. À maintenir à chaque version publiée
 plus — étaient lus en texte, sans que rien ne le dise à l'écran.*
 
 - **Plafond mesuré, pas documenté.** Sonde sur le Vertex de l'instance, même
-  chemin que la note : 22 pages / 46,9 Mo passent, 24 pages / 51,2 Mo sont
-  refusées en `400 INVALID_ARGUMENT`. Le vrai plafond est ~50 Mo ; les 20 Mo
-  de la documentation qui avaient motivé « 15 Mo avec marge » valent pour
-  l'API publique, pas pour Vertex.
-- **`MAX_PAGES_INLINE` : 15 → 40 Mo.** Couvre tout envoi unitaire
-  (`MAX_DOCUMENT_MB = 25`) et laisse la place à l'audio et à la consigne.
-  Le repli sur le texte relu ne joue plus que pour un dossier de plusieurs
-  documents qui dépasse 40 Mo.
+  chemin que la note : 235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo sont
+  refusées en `400 INVALID_ARGUMENT`. C'est donc la **taille** de la requête
+  qui tranche, pas le nombre de pages — et le vrai plafond est 50 Mio ; les
+  20 Mo de la documentation qui avaient motivé « 15 Mo avec marge » valent
+  pour l'API publique, pas pour Vertex.
+- **`MAX_PAGES_INLINE` : 15 → 40 Mo**, et le budget des pages se **réduit de
+  l'audio** quand la dictée part avec la note (`_documents_attachments` reçoit
+  la part restante) : la limite porte sur la requête entière, un dossier de
+  40 Mo avec 11 Mo de dictée serait parti en 400. Le repli sur le texte relu
+  ne joue plus que pour un dossier de plusieurs documents qui dépasse 40 Mo
+  audio compris.
 - Conséquence pour la passe de lecture : sur un dossier d'un seul document,
   les pages partent maintenant à la note — la lecture des documents ne sert
   plus qu'à l'onglet Documents.

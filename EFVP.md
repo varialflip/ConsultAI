@@ -52,7 +52,7 @@ Déploiement en production (2026-08-14) :
 | Emplacement | `/opt/dictai` — application et services auxiliaires (proxy sécurisé, reconnaissance vocale locale, fournisseur d'identité, protection réseau) |
 | Accès public | `app.dictai.ca` / `app.loki.casa` (HTTPS TLS) |
 | Fournisseur d'identité | Pocket ID, auto-hébergé : `login.dictai.ca` et `login.loki.casa` (2 instances) |
-| Modèle de langage | **Google Gemini via Vertex AI**, région `northamerica-northeast1` (Montréal, Québec) — modèle `gemini-3.5-flash`, **audio de la dictée envoyé directement au modèle multimodal** ; la transcription locale Parakeet reste configurée en secours. Les requêtes restent dans la région (addendum de politique cloud Google consenti pour les renseignements de santé) |
+| Modèle de langage | **Google Gemini via Vertex AI**, région `northamerica-northeast1` (Montréal, Québec) — modèle `gemini-3.5-flash`, **audio de la dictée envoyé directement au modèle multimodal** ; la transcription locale (Cohere Transcribe 2 Nano, modèle à poids ouverts Apache 2.0 exécuté sur la machine) reste configurée en secours. Les requêtes restent dans la région (addendum de politique cloud Google consenti pour les renseignements de santé) |
 | Reconnaissance vocale | Effectuée **au Québec, sur le serveur local** : l'audio n'en sort jamais (**mode par défaut**). Chemin optionnel « streaming » (désactivé par défaut) : l'audio d'un énoncé part à l'API Mistral (Voxtral realtime) — décision de conformité à revalider avant activation, voir § 5 |
 | Base de données | SQLite (`/data/consultai.db`), WAL |
 
@@ -154,7 +154,8 @@ Déploiement en production (2026-08-14) :
 Trajet principal (depuis 2026-08-16) : l'audio de la dictée est envoyé
 **directement** au modèle multimodal Gemini (Vertex AI, région Montréal) — le
 flux vocal quitte la machine vers Vertex, mais reste **dans la région
-Québec**. La transcription locale (Parakeet/speaches) demeure configurée en
+Québec**. La transcription locale (Cohere Transcribe 2 Nano, service
+`cohere-asr` sur la machine) demeure configurée en
 secours (`stt_provider`) : si elle est utilisée, l'audio ne quitte alors pas
 la machine et seul le texte de la transcription part à Gemini.
         │  audio de la dictée (HTTPS, Vertex `northamerica-northeast1`, Montréal)
@@ -163,7 +164,7 @@ la machine et seul le texte de la transcription part à Gemini.
    (mise en forme de la note ; requêtes dans la région Montréal, addendum de
     politique cloud Google pour les renseignements de santé consenti ; aucune
     donnée utilisée pour entraîner les modèles)
-   └─ secours : [Parakeet (speaches, serveur local)] transcription locale, puis
+   └─ secours : [Cohere Transcribe 2 Nano (cohere-asr, serveur local)] transcription locale, puis
       texte seul à Gemini — l'audio ne quitte alors pas la machine
 ```
 
@@ -176,7 +177,7 @@ Autres flux :
 | Flux | Données | Destination | Résidence |
 |---|---|---|---|
 | Mise en forme de la note (depuis 2026-08-16) | **Audio de la dictée** (trajet principal) ; texte recoupé par le gabarit | Google Vertex AI — Gemini `gemini-3.5-flash` | Québec (région `northamerica-northeast1`, Montréal) — voir § 7.4 |
-| Reconnaissance vocale | Audio brut | Serveur local (Québec) | **Québec — jamais exporté** (Parakeet local, mode par défaut) |
+| Reconnaissance vocale | Audio brut | Serveur local (Québec) | **Québec — jamais exporté** (Cohere Transcribe 2 Nano local, mode par défaut) |
 | Reconnaissance vocale — fournisseur cloud (Modulate, si sélectionné) | Tranches de dictée (~10 s) | API Modulate (Velma STT) | Traitement hébergé par Modulate — **aucun mode par défaut ne l'envoie** ; l'activer dans le panneau est une **décision de conformité** (résidence, entente), voir § 5 |
 | OpenRouter — modèle de langage **et/ou** STT (si sélectionné) | Audio de la dictée (note directe **ou** transcription), texte | API OpenRouter (modèle multimodal, ex. `thinkingmachines/inkling-small`) | Traitement hébergé par OpenRouter (cloud) — **aucun mode par défaut ne l'utilise** ; l'activer dans le panneau est une **décision de conformité** (résidence, entente), voir § 5 |
 | Reconnaissance vocale temps réel — mode « streaming » (`STT_REALTIME_MODE=sse`, **désactivé par défaut**) | Énoncé de la dictée (quelques secondes d'audio) | API Mistral (Voxtral realtime) | Traitement hors Québec — décision de conformité à revalider avant activation (voir § 5). Seul le mode « sse » exporte l'audio ; « vad » reste local |
@@ -204,7 +205,7 @@ Autres flux :
 > **`northamerica-northeast1` (Montréal, Québec)** — le seul choix qui garde le
 > traitement au Québec. L'**audio de la dictée** est envoyé **directement au
 > modèle multimodal** (trajet principal) ; la **transcription locale**
-> (Parakeet/speaches, serveur local) reste configurée en secours, l'audio ne
+> (Cohere Transcribe 2 Nano, service local `cohere-asr`) reste configurée en secours, l'audio ne
 > quittant alors pas la machine. Les informations transmises ne sont **jamais
 > utilisées pour entraîner des modèles** (addendum de politique cloud Google
 > pour les renseignements de santé consenti).
@@ -220,7 +221,7 @@ Autres flux :
 >
 > > **Temps réel de la dictée (mode « streaming », `STT_REALTIME_MODE=sse`) —
 > > désactivé par défaut.** Le mode « vad » ne change rien aux flux : la
-> > reconnaissance reste locale (Parakeet) et l'audio ne quitte pas la
+> > reconnaissance reste locale (moteur `cohere-asr`) et l'audio ne quitte pas la
 > > machine. Seul le mode « sse » envoie l'audio d'un énoncé à l'API Mistral
 > > (Voxtral realtime, traitement hors Québec) pour un affichage en deltas
 > > pendant la parole. Une **seule session WebSocket est ouverte par dictée**
@@ -324,7 +325,8 @@ Autres flux :
 ### 7.4 Traitement, résidence et transferts
 
 - **Reconnaissance vocale** : effectuée **au Québec, sur le serveur local**
-  (Parakeet/speaches) — en mode secours, l'audio ne sort pas de la machine.
+  (Cohere Transcribe 2 Nano, service `cohere-asr` ; poids ouverts Apache 2.0,
+  aucun sous-traitant) — en mode secours, l'audio ne sort pas de la machine.
 - **Mise en forme (trajet principal)** : l'**audio de la dictée** est envoyé
   **directement à Google Vertex AI** (Gemini `gemini-3.5-flash`), région
   **`northamerica-northeast1` (Montréal, Québec)** — les requêtes restent

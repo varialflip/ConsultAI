@@ -280,7 +280,7 @@ COHERE_LLM_THINKING_BUDGET=1024
 > les usagers — il n'y a plus de bascule à côté du bouton « Mettre en forme ».
 > Quand il est actif, chaque génération est suivie d'un second appel qui
 > compare la note à l'AUDIO de la dictée (source de vérité — jamais la
-> transcription Parakeet, trop imprécise) et renvoie deux listes : ce qui
+> transcription automatique, trop imprécise) et renvoie deux listes : ce qui
 > fut dicté mais manque à la note, ce que la note affirme sans avoir été
 > dicté. Volontairement permissif : seuls les écarts certains sont signalés,
 > les reformulations médicales sont acceptées. Le résultat est diffusé en
@@ -576,9 +576,10 @@ enregistrer.
 | **Personnalisé** | **aucune** | Endpoint compatible API OpenAI (ex. Whisper auto-hébergé) ; l'audio reste sur votre machine |
 | **OpenRouter** | liste passée en consigne (prompt) | Modèle multimodal (ex. `thinkingmachines/inkling-small`) interrogé en « chat » avec part audio — l'audio part au cloud (§ 11.2) |
 
-> Un point de terminaison personnalisé est tout indiqué pour un **Whisper
-> local** (ce déploiement s'appuie sur `speaches`/faster-whisper, interne au
-> réseau Docker) : aucun envoi de l'audio hors de la machine (§ 11.2).
+> Un point de terminaison personnalisé est tout indiqué pour un **STT
+> local** (ce déploiement s'appuie sur `cohere-asr` — Cohere Transcribe 2 Nano,
+> backend CrispASR, interne au réseau Docker) : aucun envoi de l'audio hors de
+> la machine (§ 11.2).
 
 > ⚠️ **Cohere est déconseillé pour la dictée clinique.** Plafonné à 5
 > requêtes/minute sur une clé d'essai — la dictée envoie une tranche toutes les
@@ -798,7 +799,7 @@ Trois modes, réglés par `STT_REALTIME_MODE` (défaut `off`) :
 | Mode | Ce qui se passe | Fournisseurs |
 |---|---|---|
 | `off` | Comportement historique : tranche ~10 s, texte après ~10-15 s | tous |
-| `vad` | À la fin de chaque énoncé, le navigateur signale au serveur de transcrire immédiatement ; coupe au silence (ffmpeg fait autorité sur la frontière) ; le texte apparaît quelques secondes après chaque pause | **tous** (dont Parakeet local) |
+| `vad` | À la fin de chaque énoncé, le navigateur signale au serveur de transcrire immédiatement ; coupe au silence (ffmpeg fait autorité sur la frontière) ; le texte apparaît quelques secondes après chaque pause | **tous** (dont le STT local `cohere-asr`) |
 | `sse` | Idem `vad`, plus : le texte provisoire arrive en **deltas** (Mistral Voxtral realtime) pendant la parole, affiché en italique sous la transcription ; le commit durable suit le chemin habituel | Mistral seulement |
 
 Le texte de la transcription s'affiche **progressivement** dans le panneau STT
@@ -827,7 +828,8 @@ Précisions importantes :
   déclenchement de la passe existante ; il n'ajoute pas de seconde passe.
 - **`sse` envoie l'audio à l'API Mistral** (hors de la machine) : engagement
   de conformité modifié, voir § 11 et EFVP. `vad`, lui, **préserve**
-  l'engagement « l'audio ne quitte jamais la machine » avec le Parakeet local.
+  l'engagement « l'audio ne quitte jamais la machine » avec le STT local
+  (`cohere-asr`).
 - Contraintes appliquées automatiquement : `sse` n'est actif qu'avec Mistral ;
   `vad` est désactivé avec Cohere (5 requêtes/minute incompatibles avec la
   granularité des énoncés).
@@ -1063,12 +1065,12 @@ print('vertex:', settings.gemini_use_vertex, '| llm:', llm.active_provider(), '|
 Montréal (`gemini-3.5-flash`), et **audio envoyé directement à Gemini** (Vertex AI, `northamerica-northeast1`)
 — le seul choix qui garde **les deux trajets** au Québec, couvert par l'addendum
 de politique cloud de Google consenti pour les renseignements de santé. Le
-service de transcription par défaut est un **Whisper local** (`speaches`,
-faster-whisper, interne au réseau Docker) : l'audio n'y quitte jamais la
-machine. Aucun envoi vers un service STT hébergé hors de la VM. À réévaluer à
-chaque bascule de fournisseur (la précédente décision, du 2026-07-31, misait sur
-AssemblyAI aux États-Unis et a été abandonnée au profit du trajet local +
-Vertex).
+service de transcription par défaut est un **STT local** (`cohere-asr` —
+Cohere Transcribe 2 Nano via CrispASR, interne au réseau Docker) : l'audio n'y
+quitte jamais la machine. Aucun envoi vers un service STT hébergé hors de la
+VM. À réévaluer à chaque bascule de fournisseur (la précédente décision, du
+2026-07-31, misait sur AssemblyAI aux États-Unis et a été abandonnée au profit
+du trajet local + Vertex).
 
 ### Fonctionnement sans CDN (facultatif)
 

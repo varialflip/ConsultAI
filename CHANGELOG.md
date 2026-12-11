@@ -2,6 +2,32 @@
 
 Changements livrés, entrées datées. À maintenir à chaque version publiée
 
+## 2026-12-11 — Dictée : un passage muet n'arrête plus la transcription
+
+*Un double clic sur « Enregistrer », un faux départ ou un micro coupé
+laissait un passage de quelques dixièmes de seconde. À sa clôture, le serveur
+répondait « aucune parole détectée », la file s'arrêtait et « Réessayer »
+rejouait indéfiniment le même silence — le bouton « Mettre en forme » restait
+désactivé, donc plus aucune note possible sans recharger la page.*
+
+- **Refus métier distinct.** Les dix fournisseurs lèvent désormais
+  `NoSpeechError` (sous-classe de `TranscriptionError`) quand l'audio ne
+  contient aucune parole. `POST /api/dictation/{id}/finish` la renvoie en 422
+  avec l'en-tête `X-ConsultAI-Error: no_speech` — le message reste affichable,
+  le type décide du comportement. Un import ou une retranscription muette
+  gardent leur traitement habituel.
+- **Le passage est écarté, pas mis en échec.** Le navigateur reconnaît le
+  code, annule la session serveur et retire l'audio local ; la file continue
+  avec les passages suivants et `Mettre en forme` fonctionne. Les passages
+  déjà transcrits ne sont pas touchés (un refus « aucune parole » ne survient
+  que sur une session qui n'a produit aucune part).
+- **Micro muet toujours signalé.** Si le transcript est vide après l'écart,
+  l'écran affiche « Passage ignoré : aucune parole détectée. Vérifiez le
+  micro et le volume. » — le silence ne passe jamais inaperçu.
+- **La raison d'un échec réel est visible.** La ligne d'état et le toast de
+  « Mettre en forme » reprennent le message du serveur (« Échec de la
+  transcription d'un passage : … ») au lieu du seul « échec » générique.
+
 ## 2026-12-11 — Documents : plus de première lecture, un aperçu des pages
 
 *Envoyer un dossier déclenchait un appel Gemini par lot pour « lire » les

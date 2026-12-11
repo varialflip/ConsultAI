@@ -362,6 +362,10 @@
       if (entete !== null && entete.trim() !== '' && Number.isFinite(Number(entete))) {
         erreur.expectedSeq = Number(entete);
       }
+      // Code métier machine (ex. « no_speech ») : le message est destiné à
+      // l'écran, le code décide du comportement (voir finalizePassage).
+      const code = response.headers.get('X-ConsultAI-Error');
+      if (code !== null && code.trim() !== '') erreur.code = code.trim();
       throw erreur;
     }
     return payload;
@@ -1579,7 +1583,12 @@
     } else if (state.stopping) {
       message = T('rec.stopping');
     } else if (pipeline.failed) {
-      message = T('dictation.failed');
+      // La raison du serveur plutôt qu'un « échec » muet : une clé refusée
+      // et un service injoignable n'appellent pas la même suite.
+      const raison = pipeline.failed.error || '';
+      message = raison
+        ? T('dictation.failed_reason', { error: raison })
+        : T('dictation.failed');
       tone = 'text-amber-700 font-medium';
       showRetry = true;
     } else if (state.recording) {
@@ -1911,7 +1920,20 @@
       }
     }
     await drainQueue(passage);
-    const result = await api(`/api/dictation/${passage.sessionId}/finish`, { method: 'POST' });
+    let result;
+    try {
+      result = await api(`/api/dictation/${passage.sessionId}/finish`, { method: 'POST' });
+    } catch (err) {
+      // Refus métier « aucune parole » (faux départ muet, double clic sur
+      // « Enregistrer », micro coupé) : il n'y a rien à transcrire, ce n'est
+      // pas une panne. Le passage est écarté sans bloquer la file — sinon
+      // « Réessayer » rejouerait indéfiniment le même silence.
+      if (err && err.code === 'no_speech') {
+        await abandonSilentPassage(passage);
+        return { parts: [], transcript: '', transcribed_seconds: 0 };
+      }
+      throw err;
+    }
     applyDictationParts(result, passage);
     passage.windowText = '';
     if (result.stt_language) state.transcriptLanguage = result.stt_language;
@@ -1919,6 +1941,27 @@
     await bestEffort(() => audioStore.remove(passage.localId), 'nettoyage');
     await loadRecordings();
     return result;
+  }
+
+  /**
+   * Écarte un passage sans parole : rien n'est perdu, il n'a simplement pas
+   * de texte. Le brouillon conserve les passages déjà transcrits. Si le
+   * transcript est vide APRÈS l'écarter, c'est le signe d'un micro muet —
+   * on le dit, sans quoi le silence serait total.
+   */
+  async function abandonSilentPassage(passage) {
+    passage.parts = [];
+    if (passage.sessionId) {
+      try {
+        await api(`/api/dictation/${passage.sessionId}/cancel`, { method: 'POST' });
+      } catch (_) { /* session déjà close : le serveur la nettoiera */ }
+    }
+    await bestEffort(() => audioStore.remove(passage.localId), 'nettoyage');
+    rebuildCommittedText();
+    updateTranscriptMeta();
+    if (!committedText.trim()) {
+      toast(T('dictation.no_speech'), 'warning', 9000);
+    }
   }
 
   /**
@@ -3700,7 +3743,10 @@
       const ok = await drainPipeline();
       if (run !== generationRun) return;
       if (!ok) {
-        toast(T('dictation.failed'), 'warning', 9000);
+        const raison = (pipeline.failed && pipeline.failed.error) || '';
+        toast(raison
+          ? T('dictation.failed_reason', { error: raison })
+          : T('dictation.failed'), 'warning', 9000);
         return;
       }
       await generateNoteInner(run);

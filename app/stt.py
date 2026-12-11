@@ -60,6 +60,26 @@ class TranscriptionError(RuntimeError):
     """Erreur métier de transcription, avec un message affichable à l'écran."""
 
 
+class NoSpeechError(TranscriptionError):
+    """Audio décodé, mais aucune parole n'y a été reconnue.
+
+    Distincte d'une panne : un faux départ muet (double clic sur
+    « Enregistrer », pause prise pour un arrêt) n'a rien à transcrire et ne
+    doit pas bloquer la file de dictée. ``finish_dictation`` la signale par
+    un en-tête dédié pour que le navigateur écarte le passage ; les autres
+    appelants (import, retranscription) la traitent comme un refus normal.
+    """
+
+
+#: Message affiché quand l'audio ne contient aucune parole. Une seule
+#: constante pour les dix fournisseurs ; les appelants se fient au TYPE
+#: (``NoSpeechError``), jamais à ce texte.
+_NO_SPEECH_MESSAGE = (
+    "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
+    "de l'enregistrement, puis réessayez."
+)
+
+
 class _EndpointHttpError(Exception):
     """
     Erreur HTTP d'un point de terminaison OpenAI-compatible.
@@ -665,10 +685,7 @@ def _transcribe_google(
 
     transcript = " ".join(segments).strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,
@@ -812,10 +829,7 @@ def _transcribe_deepgram(payload: AudioPayload, extra_phrase_hints: Optional[str
     transcript = (best.get("transcript") or "").strip()
 
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     # Deepgram renvoie la durée qu'il a lui-même mesurée ; on garde la nôtre,
     # mesurée sur le fichier, car c'est elle qui fait avancer le curseur de
@@ -1021,10 +1035,7 @@ def _transcribe_assemblyai(payload: AudioPayload, extra_phrase_hints: Optional[s
 
     transcript = (job.get("text") or "").strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,
@@ -1243,10 +1254,7 @@ def _transcribe_soniox(payload: AudioPayload, extra_phrase_hints: Optional[str] 
     ]
 
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,
@@ -2357,10 +2365,7 @@ def _transcribe_mistral(payload: AudioPayload, extra_phrase_hints: Optional[str]
 
     transcript = str(data.get("text") or "").strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,
@@ -2428,10 +2433,7 @@ def _transcribe_openai(payload: AudioPayload, extra_phrase_hints: Optional[str] 
 
     transcript = str(data.get("text") or "").strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,
@@ -2548,10 +2550,7 @@ def _transcribe_modulate(payload: AudioPayload, extra_phrase_hints: Optional[str
 
     transcript = str(data.get("text") or "").strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,
@@ -2892,7 +2891,7 @@ def _transcribe_custom_chunked(
         morceaux: List[str] = []
         mots_tranches: List[dict] = []
         modele_final = model
-        dernier_refus = ""
+        dernier_refus: Optional[BaseException] = None
         start = 0.0
         if on_progress:
             on_progress(0.0, duree)
@@ -2921,7 +2920,7 @@ def _transcribe_custom_chunked(
                     confiance_mots=True, contexte_precedent=contexte_precedent,
                 )
             except TranscriptionError as exc:
-                dernier_refus = str(exc)
+                dernier_refus = exc
                 logger.warning(
                     "STT custom : tranche [%.0f-%.0f s] écartée — %s",
                     debut, start, exc,
@@ -2943,10 +2942,14 @@ def _transcribe_custom_chunked(
                 on_progress(start, duree)
 
         if not morceaux:
+            # Le TYPE du dernier refus est conservé : une dictée entièrement
+            # muette au-delà du plafond de découpage doit rester une
+            # ``NoSpeechError``, sinon la clôture la traiterait comme une
+            # panne et bloquerait la file.
+            if isinstance(dernier_refus, NoSpeechError):
+                raise NoSpeechError(_NO_SPEECH_MESSAGE)
             raise TranscriptionError(
-                dernier_refus
-                or "Aucune parole n'a été détectée. Vérifiez le micro et le "
-                   "volume de l'enregistrement, puis réessayez."
+                str(dernier_refus) if dernier_refus else _NO_SPEECH_MESSAGE
             )
 
         return {
@@ -3030,10 +3033,7 @@ def _transcribe_custom(payload: AudioPayload, extra_phrase_hints: Optional[str] 
 
     transcript = str(data.get("text") or "").strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     if on_progress:
         on_progress(payload.effective_seconds or 0.0, payload.effective_seconds or 0.0)
@@ -3196,10 +3196,7 @@ def _transcribe_openrouter(payload: AudioPayload, extra_phrase_hints: Optional[s
     choix = ((data.get("choices") or [None])[0] or {}).get("message") or {}
     transcript = str(choix.get("content") or "").strip()
     if not transcript and not payload.allow_silence:
-        raise TranscriptionError(
-            "Aucune parole n'a été détectée. Vérifiez le micro et le volume "
-            "de l'enregistrement, puis réessayez."
-        )
+        raise NoSpeechError(_NO_SPEECH_MESSAGE)
 
     return {
         "transcript": transcript,

@@ -822,6 +822,16 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "Échec de la transcription d'un passage.",
         "A passage could not be transcribed.",
     ),
+    "dictation.failed_reason": (
+        "Échec de la transcription d'un passage : {error}",
+        "A passage could not be transcribed: {error}",
+    ),
+    "dictation.no_speech": (
+        "Passage ignoré : aucune parole détectée. Vérifiez le micro et le "
+        "volume de l'enregistrement.",
+        "Passage skipped: no speech detected. Check the microphone and the "
+        "recording volume.",
+    ),
     "dictation.retry": ("Réessayer", "Retry"),
     "dictation.close_failed": (
         "La clôture du passage a échoué — réessayez.",

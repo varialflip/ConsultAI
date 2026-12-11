@@ -107,7 +107,12 @@ from app.database import (
 )
 from app.dictation import DictationError, SequenceMismatch, SessionNotFound, _merge_conf_into
 from app.llm import GenerationError, list_available_models
-from app.stt import TranscriptionError, list_available_stt_models, transcribe
+from app.stt import (
+    NoSpeechError,
+    TranscriptionError,
+    list_available_stt_models,
+    transcribe,
+)
 
 configure_logging()
 logger = logging.getLogger("consultai")
@@ -2680,6 +2685,17 @@ async def finish_dictation(session_id: str, request: Request, db: Session = Depe
         session = await run_in_threadpool(
             dictation.process_pending, session_id, user.username, True
         )
+    except NoSpeechError as exc:
+        # Refus MÉTIER, pas une panne : le passage ne contient aucune parole
+        # (faux départ muet, double clic sur « Enregistrer »). L'en-tête
+        # dédié permet au navigateur de l'écarter sans bloquer la file ni
+        # offrir un « Réessayer » qui ne pourrait jamais réussir.
+        logger.warning("Fin de dictée %s sans parole : %s", session_id, exc)
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+            headers={"X-ConsultAI-Error": "no_speech"},
+        ) from exc
     except TranscriptionError as exc:
         logger.warning("Fin de dictée %s refusée : %s", session_id, exc)
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -1063,8 +1063,14 @@ La barre d'outils n'expose plus qu'un contrôle d'enregistrement :
   un nouveau clic sur « Mettre en forme » relance la génération.
 - Quitter pendant une dictée ou avec des passages en file les laisse devenir
   **abandonnés** : aucun geste d'abandon n'est demandé.
-- En cas d'échec d'un passage, la file s'arrête et la ligne d'état propose
-  **« Réessayer »** ; la dictée peut continuer pendant ce temps.
+- Un passage **sans aucune parole** (faux départ muet, double clic sur
+  « Enregistrer », micro coupé) n'est pas un échec : le serveur le refuse avec
+  un code dédié et le navigateur l'**écarte** — rien n'est perdu, la file
+  continue et les passages déjà transcrits restent. Si le transcript est vide
+  *après* l'avoir écarté, l'écran le dit : c'est le signe d'un micro muet.
+- En cas d'échec réel d'un passage, la file s'arrête, la ligne d'état affiche
+  **la raison renvoyée par le serveur** et propose **« Réessayer »** ; la
+  dictée peut continuer pendant ce temps.
 
 ### 7.8 Temps réel de la dictée
 

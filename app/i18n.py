@@ -427,7 +427,6 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
     ),
     "doc.clear": ("Tout retirer", "Clear all"),
     "doc.send_failed": ("Envoi impossible :", "Could not send:"),
-    "doc.extract_failed": ("Lecture impossible :", "Could not read:"),
     "doc.save_failed": (
         "Réglage non enregistré — vérifiez la connexion.",
         "Setting not saved — check the connection.",
@@ -442,131 +441,51 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
     "doc.pages": ("page(s)", "page(s)"),
     "doc.page": ("page", "page"),
     "doc.view": ("Voir", "View"),
-    "doc.reread": ("Relire", "Read again"),
-    "doc.reread_confirm": (
-        "Relire ce document ? Le texte corrigé et les cases cochées de cette "
-        "lecture seront remplacés.",
-        "Read this document again? The corrected text and the ticks from this "
-        "reading will be replaced.",
-    ),
     "doc.delete": ("Supprimer", "Delete"),
     "doc.delete_confirm": (
-        "Supprimer ce document et sa lecture ?",
-        "Delete this document and its reading?",
+        "Supprimer ce document et ses aperçus ?",
+        "Delete this document and its previews?",
     ),
-    "doc.observations": (
-        "Observations proposées (décochées : rien n'entre dans la note sans vous)",
-        "Suggested observations (unchecked: nothing enters the note without you)",
+    "doc.preview_hint": (
+        "Cliquez une page pour l'ouvrir en grand. L'aperçu est produit "
+        "localement — aucun modèle ne lit le document.",
+        "Click a page to open it full size. Previews are generated locally — "
+        "no model reads the document.",
     ),
-    "doc.nothing_kept": (
-        "Aucun élément retenu dans ce document.",
-        "No element kept in this document.",
+    "doc.preview_ok": ("aperçus disponibles", "previews available"),
+    "doc.preview_low": (
+        "{count} basse résolution",
+        "{count} low resolution",
     ),
-    "doc.not_read": (
-        "Document pas encore lu.",
-        "Document not read yet.",
+    "doc.preview_missing": (
+        "{count} sans aperçu",
+        "{count} without preview",
     ),
-    "doc.missing_pages": (
-        "page(s) non rendue(s) :",
-        "page(s) not returned:",
+    "doc.preview_text": ("PDF texte", "Text PDF"),
+    "doc.preview_unavailable": (
+        "Aperçu indisponible — ouvrir le document",
+        "Preview unavailable — open the document",
     ),
-    "doc.page_nothing": (
-        "rien d'exploitable — vérifier la photo",
-        "nothing usable — check the photo",
+    "doc.preview_failed": ("Aperçu impossible", "Preview failed"),
+    "doc.preview_low_res": ("basse résolution", "low resolution"),
+    "doc.note_pages_required": (
+        "Les documents joints ne peuvent entrer dans la note que si « Envoyer "
+        "les pages à la note » est actif (fournisseur Gemini).",
+        "Attached documents can only enter the note when “Send the pages to "
+        "the note” is enabled (Gemini provider).",
     ),
-    "doc.page_read_nothing": (
-        "page lue — aucun élément extrait",
-        "page read — no item extracted",
+    "doc.note_without_documents": (
+        "{count} document(s) joint(s) : « Envoyer les pages à la note » est "
+        "désactivé — la note ne les verra pas.",
+        "{count} attached document(s): “Send the pages to the note” is off — "
+        "the note will not see them.",
     ),
-    "doc.page_missing": ("page non rendue", "page not returned"),
-    "doc.page_unreadable": ("illisible", "unreadable"),
-    "doc.unreadable_pages": (
-        "Pages illisibles : {pages} — reprenez-les",
-        "Unreadable pages: {pages} — retake them",
+    "doc.validation_without_documents": (
+        "Validation ne voit pas les documents (ils ne sont plus lus) : en "
+        "mode pages, la liste de médicaments peut être signalée.",
+        "Validation does not see the documents (they are no longer read): in "
+        "pages mode, the medication list may be flagged.",
     ),
-    "doc.fill_info": (
-        "délivré le {date} · il y a {days} j",
-        "dispensed {date} · {days} d ago",
-    ),
-    "doc.fill_date": ("délivré le {date}", "dispensed {date}"),
-    "doc.fill_pending": ("en attente de délivrance", "awaiting dispensation"),
-    "doc.other_doc": (
-        "autre",
-        "other",
-    ),
-    "doc.included": (
-        "dans la note",
-        "in the note",
-    ),
-    "doc.family_doctor": (
-        "Médecin de famille",
-        "Family physician",
-    ),
-    "doc.prescriber": (
-        "Prescripteur",
-        "Prescriber",
-    ),
-    "doc.clinic": (
-        "Clinique",
-        "Clinic",
-    ),
-    "doc.reference": (
-        "Liste retenue pour la note",
-        "List kept for the note",
-    ),
-    "doc.reference_hint": (
-        "C'est cette liste que la note écrit ; les autres servent aux divergences.",
-        "This list is what the note writes; the others feed the divergences.",
-    ),
-    "doc.compared": (
-        "Comparée",
-        "Compared",
-    ),
-    "doc.compared_list": (
-        "Liste comparée",
-        "Compared list",
-    ),
-    "doc.lines": (
-        "lignes",
-        "lines",
-    ),
-    "doc.compared_hint": (
-        "Sert à écrire les divergences ; n'entre pas dans la note.",
-        "Used to write the divergences; not written in the note.",
-    ),
-    "doc.divergences": (
-        "Divergences :",
-        "Divergences:",
-    ),
-    "doc.reconciled": (
-        "Liste réconciliée",
-        "Reconciled list",
-    ),
-    "doc.reconciled_hint": (
-        "Ligne qui entre dans la note",
-        "Line that goes into the note",
-    ),
-    "doc.reconciled_dropped": (
-        "Sources décochées : n'entre pas dans la note",
-        "Sources unchecked: not in the note",
-    ),
-    "doc.check_all": (
-        "Tout cocher",
-        "Check all",
-    ),
-    "doc.uncheck_all": (
-        "Tout décocher",
-        "Uncheck all",
-    ),
-    "doc.reading": (
-        "Lecture des documents en cours…",
-        "Reading the documents…",
-    ),
-    "doc.kind.medications": ("Médicaments", "Medications"),
-    "doc.kind.history": ("Antécédents", "Medical history"),
-    "doc.kind.labs": ("Laboratoire", "Laboratory"),
-    "doc.kind.imaging": ("Imagerie", "Imaging"),
-    "doc.kind.other": ("Autre", "Other"),
     "err.document_empty": ("Aucun fichier reçu.", "No file received."),
     "err.document_too_many": (
         "Trop de fichiers en un seul envoi.",
@@ -581,12 +500,12 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "{pages} Mo de pages et {audio} Mo d'audio — même réduites, les "
         "pages dépassent la limite de {limit} Mo par envoi. Retirez un "
         "document, ou envoyez-le dans une autre consultation. Aucune note "
-        "n'est produite à partir du texte relu.",
+        "n'est produite sans les pages.",
         "Dossier too heavy for the model: {documents} document(s), "
         "{pages} MB of pages and {audio} MB of audio — even reduced, the "
         "pages exceed the {limit} MB limit per request. Remove a "
         "document, or send it in another consultation. No note is "
-        "produced from the read text.",
+        "produced without the pages.",
     ),
     "err.document_type": (
         "Format non accepté : photo JPEG ou PDF.",
@@ -600,18 +519,13 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "Le document n'a pas pu être enregistré.",
         "The document could not be stored.",
     ),
-    "err.document_kind": ("Type de document inconnu.", "Unknown document type."),
-    "err.document_not_extracted": (
-        "Ce document n'a pas encore été lu.",
-        "This document has not been read yet.",
-    ),
     "err.document_missing": (
         "Fichier introuvable sur le disque.",
         "File not found on disk.",
     ),
-    "err.document_extract": (
-        "Lecture impossible : {error}",
-        "Could not read the document: {error}",
+    "err.document_no_preview": (
+        "Aperçu indisponible pour cette page — ouvrez le PDF.",
+        "No preview for this page — open the PDF.",
     ),
     "pane.clear": ("Supprimer", "Delete"),
     "pane.clear_title": ("Supprimer la consultation", "Delete the consultation"),
@@ -1505,12 +1419,6 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "{count} modèle(s) — proposés dans le champ « Modèle ».",
         "{count} model(s) — offered in the “Model” field.",
     ),
-    "admin.fast_model_missing": (
-        "Le modèle rapide « {model} » ne figure pas dans les modèles "
-        "accessibles à cette clé. La relecture des métadonnées échouera.",
-        "The fast model “{model}” is not among the models available to this "
-        "key. Metadata extraction will fail.",
-    ),
     "admin.model_missing": (
         "Attention : « {model} » ne figure pas dans les modèles accessibles à "
         "cette clé. La mise en forme échouera.",
@@ -1680,126 +1588,26 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "The “Available models” button queries the provider with the "
         "configured key and shows what this account actually has access to.",
     ),
-    "set.labs_always_include.label": (
-        "Bilan : valeurs toujours retenues",
-        "Lab panel: values always kept",
-    ),
-    "set.labs_always_include.help": (
-        "Paramètres qu'un médecin cite même normaux (séparés par des "
-        "virgules). Pré-cochés dans l'onglet de revue, et repris mot pour mot "
-        "par la consigne des pages jointes : garder les deux listes alignées. "
-        "Par défaut : la formule sanguine usuelle, les ions, la fonction "
-        "rénale, l'albumine, la TSH, la B12, l'HbA1c, l'urine et les cultures.",
-        "Parameters a physician cites even when normal (comma-separated). "
-        "Pre-ticked in the review tab, and repeated verbatim by the attached-"
-        "pages instruction: keep both lists aligned. Default: the usual blood "
-        "count, electrolytes, renal function, albumin, TSH, B12, HbA1c, "
-        "urinalysis and cultures.",
-    ),
-    "set.labs_always_exclude.label": (
-        "Bilan : valeurs à ne jamais retenir",
-        "Lab panel: values never kept",
-    ),
-    "set.labs_always_exclude.help": (
-        "Paramètres laissés de côté par défaut, même hors références — ce veto "
-        "passe avant le jugement de pertinence ; les cocher reste possible, "
-        "ligne par ligne. Vide = aucun.",
-        "Parameters left out by default, even outside the reference range — "
-        "this veto prevails over the relevance judgement; ticking them remains "
-        "possible, line by line. Empty = none.",
-    ),
-    "set.cap.model_fast.label": (
-        "Modèle de lecture des documents",
-        "Document reading model",
-    ),
-    "set.cap.model_fast.help": (
-        "Sert à LIRE et à RÉCONCILIER les documents photographiés (liste de "
-        "médicaments, bilan, rapport) : fusionner les conditionnements, "
-        "calculer la dose administrée et comparer les dates de dernière "
-        "délivrance demandent du jugement, pas seulement de la transcription. "
-        "« gemini-2.5-pro » produit une liste plus juste que 2.5-flash, au "
-        "prix du temps (~25 s pour un dossier de trois pages). Vide = "
-        "« gemini-2.5-pro ». Le modèle principal continue de rédiger la note.",
-        "Used to READ and RECONCILE photographed documents (medication list, "
-        "lab report, imaging report): merging packagings, computing the "
-        "administered dose and comparing last-dispensed dates need judgement, "
-        "not just transcription. \"gemini-2.5-pro\" produces a more accurate "
-        "list than 2.5-flash, at the cost of time (~25 s for a three-page "
-        "record). Empty = \"gemini-2.5-pro\". The main model still writes the "
-        "note.",
-    ),
-    "set.cap.verify_model.label": (
-        "Modèle de 2e passe (Validation)",
-        "2nd pass model (Validation)",
-    ),
-    "set.cap.verify_model.help": (
-        "Modèle qui audite la note contre l'audio (ou la transcription) dans "
-        "le panneau « Validation » après génération. Laisser vide pour "
-        "employer le même modèle que la mise en forme.",
-        "Model that audits the note against the audio (or the transcript) in "
-        "the “Validation” panel after generation. Leave empty to use the same "
-        "model as the formatting.",
-    ),
-    "set.cap.temperature.label": ("Température", "Temperature"),
-    "set.cap.temperature.help": (
-        "0 = déterministe. Au-delà de 0,4 le modèle commence à broder, ce qui "
-        "n'a pas sa place dans une note clinique. Les modèles les plus "
-        "récents ne l'acceptent plus : le réglage est alors ignoré, la note "
-        "est produite quand même.",
-        "0 = deterministic. Above 0.4 the model starts embellishing, which "
-        "has no place in a clinical note. The most recent models no longer "
-        "accept it: the setting is then ignored and the note is produced "
-        "anyway.",
-    ),
-    "set.cap.send_audio.label": (
-        "Joindre aussi l'audio (silences plafonnés)",
-        "Also attach audio (pauses capped)",
-    ),
-    "set.cap.send_audio.help": (
-        "Envoie l'extrait audio en plus de la transcription : l'AUDIO FAIT "
-        "FOI — le modèle corrige un terme mal reconnu (nom propre, terme "
-        "médical) et récupère ce que la transcription aurait omis ; un "
-        "élément porté par la transcription seule mais que l'audio ne "
-        "confirme pas est signalé « à confirmer ». Ajoute un coût et quelques "
-        "secondes par note.",
-        "Sends the audio clip alongside the transcript: the AUDIO PREVAILS — "
-        "the model corrects a poorly recognized term (proper noun, medical "
-        "term) and recovers what the transcript would have missed; an item "
-        "carried by the transcript alone but not confirmed by the audio is "
-        "flagged \"to be confirmed\". Adds cost and a few seconds per note.",
-    ),
-    "set.cap.send_audio_max_minutes.label": (
-        "Durée maximale envoyée (minutes)",
-        "Maximum duration sent (minutes)",
-    ),
-    "set.cap.send_audio_max_minutes.help": (
-        "Au-delà de cette durée d'audio (après retrait des silences), rien "
-        "n'est joint — la note se génère comme avant, sur la seule "
-        "transcription. Protège la latence et le coût sur une très longue "
-        "dictée.",
-        "Beyond this much audio (after silence trimming), nothing is "
-        "attached — the note is generated as before, from the transcript "
-        "alone. Protects latency and cost on a very long dictation.",
-    ),
     "set.cap.note_pages.label": (
-        "Envoyer les pages à la note (au lieu du texte relu)",
-        "Send the pages to the note (instead of the reviewed text)",
+        "Envoyer les pages à la note",
+        "Send the pages to the note",
     ),
     "set.cap.note_pages.help": (
         "Les documents du dossier sont joints tels quels à la génération : "
         "le modèle voit la mise en page — deux ordonnances du même "
-        "médicament, colonne « Dernière délivrance » — au lieu d'une liste "
-        "déjà réconciliée. L'onglet Documents n'alimente alors plus la note : "
-        "rien n'est coché, l'arbitrage se fait à la relecture. Chaque "
+        "médicament, colonne « Dernière délivrance ». C'est la SEULE façon "
+        "dont un document entre dans la note ; l'onglet Documents n'appelle "
+        "aucun modèle et ne sert qu'à vérifier les pages. Chaque "
         "régénération renvoie les pages (~250 jetons par page). Au-delà de "
-        "la limite d'envoi en ligne, la note retombe sur le texte relu.",
+        "la limite d'envoi en ligne, la génération est refusée plutôt que "
+        "produite sans les pages.",
         "The dossier's documents are attached as-is: the model sees the "
         "layout — two orders of the same drug, the « Dernière délivrance » "
-        "column — instead of an already reconciled list. The Documents tab "
-        "no longer feeds the note: nothing is ticked, the arbitration "
-        "happens at review time. Every regeneration re-sends the pages "
-        "(~250 tokens per page). Beyond the inline upload limit, the note "
-        "falls back to the reviewed text.",
+        "column. This is the ONLY way a document enters the note; the "
+        "Documents tab calls no model and only exists to check the pages. "
+        "Every regeneration re-sends the pages (~250 tokens per page). "
+        "Beyond the inline upload limit, generation is refused rather than "
+        "produced without the pages.",
     ),
     "set.cap.bypass_stt.label": (
         "Ignorer la reconnaissance vocale (audio direct)",
@@ -2462,10 +2270,15 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "Après chaque note, comparer la note à l'audio de la dictée et "
         "signaler les écarts (omissions, inventions). Coûte un second appel "
         "au modèle (l'audio est renvoyé) ; désactivé par défaut. S'applique "
-        "à tous les usagers.",
+        "à tous les usagers. ⚠ Ne voit PAS les documents du dossier (ils ne "
+        "sont plus lus avant la note) : en mode pages, la liste de "
+        "médicaments peut être signalée comme une invention.",
         "After each note, compare it against the dictation audio and flag "
         "discrepancies (omissions, inventions). Costs a second model call "
-        "(the audio is sent again); off by default. Applies to all users.",
+        "(the audio is sent again); off by default. Applies to all users. "
+        "⚠ It does NOT see the dossier documents (they are no longer read "
+        "before the note): in pages mode, the medication list may be "
+        "flagged as an invention.",
     ),
     "set.clinical_review_enabled.label": (
         "Revue clinique (interactions et pistes)",
@@ -2475,15 +2288,15 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "Après chaque note, un appel SÉPARÉ relit la note en clinicien et "
         "signale les interactions médicamenteuses et les éléments à considérer "
         "(diagnostic différentiel non évoqué, bilan manquant, risque pour "
-        "l'aidant). Cet appel ne renvoie PAS l'audio — la note et les documents "
-        "suffisent — donc il coûte bien moins qu'une Validation. Indépendant de "
+        "l'aidant). Cet appel ne renvoie QUE la note — ni audio ni documents — "
+        "donc il coûte bien moins qu'une Validation. Indépendant de "
         "la Validation. Les éléments sont des PISTES à évaluer, jamais des "
         "conclusions : le jugement reste au clinicien. Désactivée par défaut ; "
         "s'applique à tous les usagers.",
         "After each note, a SEPARATE call rereads the note as a clinician and "
         "flags drug interactions and clinical elements worth considering "
         "(unmentioned differential, missing workup, caregiver risk). This call "
-        "does NOT resend the audio — the note and documents suffice — so it "
+        "sends ONLY the note — no audio, no documents — so it "
         "costs far less than Validation. Independent of Validation. Items are "
         "LEADS to evaluate, never conclusions: judgement stays with the "
         "clinician. Off by default; applies to all users.",
@@ -2555,16 +2368,6 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
     "set.custom_llm_model.help": (
         "Nom du modèle tel qu'attendu par ce point de terminaison.",
         "Model name as expected by this endpoint.",
-    ),
-    "set.custom_llm_model_fast.label": (
-        "Modèle rapide (métadonnées)",
-        "Fast model (metadata)",
-    ),
-    "set.custom_llm_model_fast.help": (
-        "Utilisé pour la seule relecture des métadonnées, une tâche triviale "
-        "payée au jeton. Laisser vide pour employer le modèle principal.",
-        "Used only to re-read metadata, a trivial task paid by the token. "
-        "Leave empty to use the main model.",
     ),
     "set.custom_llm_temperature.label": ("Température", "Temperature"),
     "set.custom_llm_temperature.help": (
@@ -2822,20 +2625,17 @@ _STRINGS: Dict[str, Tuple[str, str]] = {
         "imagerie), et ce qu'on n'y relève pas. Le statut d'un document — "
         "jamais l'Impression ni le Plan, un diagnostic lu est un problème "
         "connu — n'est pas réglable : il est porté par la consigne système du "
-        "dossier et s'applique à tous les modes. La langue du gabarit décide "
-        "de la version employée ; vider le champ rétablit la consigne livrée. "
-        "Le mode sans pages garde sa propre introduction.",
+        "dossier. La langue du gabarit décide de la version employée ; vider "
+        "le champ rétablit la consigne livrée.",
         "Sent with the pages when “Send the pages to the note” is enabled, in "
         "place of the delivered instruction: this is where you set what is "
         "picked up from the photographed documents and which heading it goes "
         "into (family physician, past history, social history, laboratory and "
         "imaging), and what is not picked up. A document's status — never the "
         "Impression or the Plan, a diagnosis read is a known problem — is not "
-        "configurable: the dossier's system instruction carries it for every "
-        "mode. The "
+        "configurable: the dossier's system instruction carries it. The "
         "template's language decides which version is used; clearing the "
-        "field restores the delivered instruction. The page-less mode keeps "
-        "its own introduction.",
+        "field restores the delivered instruction.",
     ),
     # Une consigne par langue : les libellés se distinguent, l'aide est partagée.
     "set.documents_prompt_fr.label": (

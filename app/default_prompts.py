@@ -22,12 +22,10 @@ LA CONSIGNE DES PAGES JOINTES EST ICI AUSSI
 -------------------------------------------
 ``DOCUMENTS_PROMPT_FR`` / ``DOCUMENTS_PROMPT_EN`` portent les règles envoyées
 avec les pages jointes (« Envoyer les pages à la note »), éditables dans le
-panneau sous « Documents du dossier ». Le bloc de texte relu garde sa propre
-consigne d'introduction, dans ``app/llm.py`` : les deux modes ne reçoivent pas
-le même contenu et ne peuvent pas partager le même texte. Ces consignes disent
-CE QUI SE RELÈVE ; le STATUT d'un document (Impression et Plan, problème connu,
-HMA) est un invariant porté par le cadrage de ``app/llm.py``, valable dans les
-deux modes.
+panneau sous « Documents du dossier ». C'est la seule consigne des documents :
+la note reçoit les pages, il n'y a plus de bloc de texte relu. Ces consignes
+disent CE QUI SE RELÈVE ; le STATUT d'un document (Impression et Plan,
+problème connu, HMA) est un invariant porté par le cadrage de ``app/llm.py``.
 
 STRUCTURE (réécriture du 2026-08-24)
 ------------------------------------
@@ -396,9 +394,8 @@ Always finish with the items-to-verify section, never omitted:
 """
 
 #: Consigne envoyée avec les PAGES jointes (« Envoyer les pages à la note »).
-#: Elle ne vaut que pour ce mode : le bloc de texte relu a sa propre
-#: introduction dans ``app/llm.py``, plus courte, parce qu'il ne transporte pas
-#: la page mais une lecture déjà réconciliée.
+#: C'est la seule façon dont un document entre dans la note : il n'y a plus de
+#: texte relu ni de lecture préalable.
 #:
 #: DEUX TEXTES, DEUX RÔLES (2026-12-07)
 #: ------------------------------------
@@ -407,14 +404,12 @@ Always finish with the items-to-verify section, never omitted:
 #: (un document ne remplit jamais l'Impression ni le Plan, un diagnostic lu est
 #: un problème connu, l'HMA reste la rencontre du jour) n'est pas ici : il vit
 #: dans le paragraphe de cadrage de ``app/llm.py`` (``documents=True``), parce
-#: qu'il doit tenir dans TOUS les modes, y compris celui qui n'envoie pas de
-#: page. Le 2026-12-07, ce déplacement a retiré du bloc les deux règles de
-#: statut qui y avaient été supprimées au profit d'une liste de contenu.
+#: que le médecin ne peut pas éditer cette consigne. Le 2026-12-07, ce
+#: déplacement a retiré du bloc les deux règles de statut qui y avaient été
+#: supprimées au profit d'une liste de contenu.
 #:
-#: La liste des analyses toujours écrites est un DOUBLON assumé du réglage
-#: ``labs_always_include`` (voir ``runtime_config``) : le mode revue l'applique
-#: en cochant, le mode pages ne peut que le lire ici. Les deux listes doivent
-#: rester alignées — c'est la seule redite tolérée dans ce bloc.
+#: La liste des analyses toujours écrites vit ici en clair : le panneau n'a pas
+#: de réglage de bilan (l'ancienne extraction en avait un, retiré avec elle).
 #:
 #: Les exemples (bilirubine à 90, INR à 4,5, TIBC à la limite) sont des VALEURS,
 #: et une valeur d'exemple peut être recopiée : ils ont été ajoutés sciemment le
@@ -424,7 +419,10 @@ Always finish with the items-to-verify section, never omitted:
 DOCUMENTS_PROMPT_FR = (
     "LES PAGES CI-JOINTES SONT LES DOCUMENTS DU DOSSIER — recopie dans "
     "la rubrique correspondante ce qu'elles portent, tel qu'imprimé, "
-    "sans rien compléter.\n"
+    "sans rien compléter. Les en-têtes administratifs (nom du patient, "
+    "date de naissance, numéro d'assurance maladie, adresse, numéro de "
+    "dossier) ne se recopient pas dans la note ; le médecin de famille "
+    "imprimé en tête fait seul exception.\n"
     "CE QUI SE RELÈVE, ET OÙ :\n"
     "- Médecin de famille : nom et numéro de pratique de l'en-tête "
     "imprimé, au champ prévu. Aucun médecin nommé → la clinique GAP "
@@ -484,7 +482,11 @@ DOCUMENTS_PROMPT_FR = (
 
 DOCUMENTS_PROMPT_EN = (
     "THE ATTACHED PAGES ARE THE DOSSIER'S DOCUMENTS — copy what they "
-    "carry into the matching heading, as printed, adding nothing.\n"
+    "carry into the matching heading, as printed, adding nothing. "
+    "Administrative headers (patient name, date of birth, health "
+    "insurance number, address, record number) are not copied into the "
+    "note; the family physician printed at the top is the only "
+    "exception.\n"
     "WHAT TO PICK UP, AND WHERE:\n"
     "- Family physician: name and practice number from the printed "
     "header, into the field meant for it. No physician named → the "

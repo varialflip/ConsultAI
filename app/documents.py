@@ -6,8 +6,8 @@ Un document, pas une photo
 --------------------------
 L'unité de travail est le DOCUMENT, jamais la page. Une liste de médicaments
 photographiée est un document d'une page ; un rapport d'imagerie de cinq pages
-est UN document de cinq pages. C'est aussi l'unité que le modèle segmente, et
-celle que l'onglet de revue affiche.
+est UN document de cinq pages. C'est l'unité que l'onglet d'aperçu affiche, et
+celle que la note reçoit quand les pages lui sont jointes.
 
 D'où l'assemblage : plusieurs photos prises à la suite sont réunies en un PDF
 multipage AVANT l'envoi. Le modèle reçoit alors un document cohérent (ordre des
@@ -23,8 +23,8 @@ n'ajoute AUCUNE dépendance à une image qui doit rester légère (ni Pillow, ni
 reportlab). Les dimensions sont lues dans l'en-tête SOF du JPEG.
 
 Le PDF n'est pas un format de travail interne : c'est le format d'entrée du
-modèle. On garde donc les JPEG d'origine sur disque (relecture, vignettes,
-ré-essai) et le PDF n'est qu'un dérivé, reconstruit à la demande.
+modèle. Les JPEG d'origine y restent embarqués tels quels, ce qui permet d'en
+tirer les vignettes d'aperçu sans ré-encodage ni second fichier sur disque.
 
 ORGANISATION SUR DISQUE
 -----------------------
@@ -36,6 +36,7 @@ suffire à ne rien laisser derrière.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -66,6 +67,16 @@ _IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
 
 #: Types qu'on accepte de SERVIR en ligne (liste blanche, voir main.py).
 SUPPORTED_MIME = tuple(_EXTENSIONS)
+
+#: En deçà de cette taille (côté long), une page photographiée est signalée
+#: « basse résolution » dans l'aperçu. C'est un fait mesuré sur l'image, pas
+#: un jugement de lisibilité : le clinicien regarde la vignette et tranche.
+#: Les pages produites par le navigateur font 3072 px ; 1600 px en fait la
+#: moitié, seuil où les petits caractères d'une posologie deviennent fragiles.
+PREVIEW_MIN_LONG_SIDE = 1600
+
+#: Largeur cible d'une vignette d'aperçu (px). Une page fait ~2313 px de large.
+PREVIEW_THUMB_WIDTH = 420
 
 
 def _extension(mime_type: str) -> str:
@@ -322,6 +333,76 @@ def shrink_to_fit(documents: Sequence[bytes], budget: int) -> Optional[List[byte
     return None
 
 
+def inspect_pages(data: bytes, mime_type: str, pages: int) -> dict:
+    """
+    Ce qu'on peut dire LOCALEMENT des pages : dimensions, aperçu possible.
+
+    Aucun modèle n'est appelé : les JPEG d'un PDF assemblé sont déjà les
+    photos d'origine, et leurs dimensions se lisent dans l'en-tête SOF. Le
+    résultat est un fait sur le fichier — pas un verdict de lisibilité. Une
+    page dont l'image ne se décode pas est simplement absente de ``pages`` :
+    l'écran la montre « aperçu impossible » sans bloquer le document.
+    """
+    total = max(1, int(pages or 1))
+    apercu: List[dict] = []
+    if (mime_type or "").startswith("image/"):
+        try:
+            largeur, hauteur, _ = _jpeg_size(data)
+        except (ValueError, struct.error, IndexError):
+            return {"count": 1, "reason": "unreadable", "pages": []}
+        apercu.append({
+            "page": 1,
+            "width": largeur,
+            "height": hauteur,
+            "low_res": max(largeur, hauteur) < PREVIEW_MIN_LONG_SIDE,
+        })
+        return {"count": 1, "reason": "", "pages": apercu}
+
+    flux = jpeg_streams(data)
+    for index, jpeg in enumerate(flux[:total], 1):
+        try:
+            largeur, hauteur, _ = _jpeg_size(jpeg)
+        except (ValueError, struct.error, IndexError):
+            continue
+        apercu.append({
+            "page": index,
+            "width": largeur,
+            "height": hauteur,
+            "low_res": max(largeur, hauteur) < PREVIEW_MIN_LONG_SIDE,
+        })
+    # Un PDF peut omettre des JPEG : texte vectoriel, PNG encapsulé, page de
+    # garde. On le dit sans deviner — l'écran ouvrira le PDF pour ces pages.
+    if not flux:
+        reason = "no_jpeg" if (b"/Subtype /Image" in data or b"/Subtype/Image" in data) else "text"
+    elif len(apercu) < total:
+        reason = "partial"
+    else:
+        reason = ""
+    return {"count": total, "reason": reason, "pages": apercu}
+
+
+def page_jpeg(document: Document, data: bytes, page: int) -> Optional[bytes]:
+    """L'image d'UNE page (JPEG du PDF, ou le fichier lui-même si c'est une image)."""
+    if (document.mime_type or "").startswith("image/"):
+        return data if page == 1 else None
+    flux = jpeg_streams(data)
+    if 1 <= page <= len(flux):
+        return flux[page - 1]
+    return None
+
+
+def page_thumbnail(jpeg: bytes, largeur: int = PREVIEW_THUMB_WIDTH) -> bytes:
+    """Vignette JPEG d'une page ; l'originale si ffmpeg refuse ou n'est pas là."""
+    try:
+        largeur_page, _, _ = _jpeg_size(jpeg)
+    except (ValueError, struct.error, IndexError):
+        return jpeg
+    echelle = min(1.0, float(largeur) / max(1, largeur_page))
+    if echelle >= 0.95:
+        return jpeg
+    return _jpeg_reencode(jpeg, echelle, 5) or jpeg
+
+
 def _register(
     db: Session,
     consultation: Consultation,
@@ -329,8 +410,8 @@ def _register(
     mime_type: str,
     size_bytes: int,
     pages: int,
-    kind: str = "other",
     title: str = "",
+    pages_json: str = "",
 ) -> Document:
     document = Document(
         consultation_id=consultation.id,
@@ -339,8 +420,8 @@ def _register(
         mime_type=(mime_type or "image/jpeg")[:100],
         size_bytes=size_bytes,
         pages=max(1, int(pages or 1)),
-        kind=(kind or "other")[:20],
         title=(title or "")[:200],
+        pages_json=pages_json or "",
     )
     db.add(document)
     # Le brouillon vient de changer de contenu : sans ce repère, la purge de
@@ -369,9 +450,11 @@ def store_bytes(
     destination = os.path.join(_directory(consultation.id), name)
     with open(destination, "wb") as handle:
         handle.write(data)
+    apercu = inspect_pages(data, mime_type, pages)
     return _register(
         db, consultation, os.path.join(str(consultation.id), name),
         mime_type, len(data), pages,
+        pages_json=json.dumps(apercu, ensure_ascii=False),
     )
 
 
@@ -402,6 +485,9 @@ def replace_file(document: Document, data: bytes, mime_type: str, pages: int) ->
     document.mime_type = (mime_type or document.mime_type)[:100]
     document.size_bytes = len(data)
     document.pages = max(1, int(pages or 1))
+    document.pages_json = json.dumps(
+        inspect_pages(data, document.mime_type, document.pages), ensure_ascii=False
+    )
 
 
 def for_consultation(db: Session, consultation_id: int) -> List[Document]:

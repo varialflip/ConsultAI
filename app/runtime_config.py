@@ -187,16 +187,6 @@ def _cap_model(fournisseur: str, prefixe: str, *,
     )
 
 
-def _cap_fast(fournisseur: str, prefixe: str) -> Setting:
-    """Modèle rapide (relecture des métadonnées)."""
-    return Setting(
-        f"{prefixe}_model_fast", "text", "group.note",
-        default=lambda: "", label_key="set.cap.model_fast.label",
-        help_key="set.cap.model_fast.help",
-        datalist=True, only_for=("llm_provider", fournisseur),
-    )
-
-
 def _cap_verify(fournisseur: str, prefixe: str) -> Setting:
     """Modèle de la DEUXIÈME passe de validation (« Validation »).
 
@@ -603,8 +593,8 @@ SETTINGS: Tuple[Setting, ...] = (
     # unique partagé par les cinq fournisseurs affichait le nom d'un modèle
     # Gemini même quand Anthropic ou OpenAI était actif, et changer de
     # fournisseur écrasait silencieusement ce que l'autre avait de configuré.
-    # Chaque fournisseur garde SES valeurs modèle/rapide/température ; seuls
-    # les TEXTES sont partagés (fabriques _cap_*). Ils s'enregistrent tous
+    # Chaque fournisseur garde SES valeurs modèle/température ; seuls les
+    # TEXTES sont partagés (fabriques _cap_*). Ils s'enregistrent tous
     # ensemble au clic sur « Enregistrer », comme n'importe quel autre réglage.
     Setting(
         "llm_provider", "choice", "group.note",
@@ -620,32 +610,7 @@ SETTINGS: Tuple[Setting, ...] = (
     _cap_model("gemini", "gemini",
                default=lambda: settings.active_gemini_model,
                help_key="set.cap.model.help"),
-    _cap_fast("gemini", "gemini"),
     _cap_verify("gemini", "gemini"),
-    # Choix de LECTURE des bilans : la même phrase revient à chaque
-    # consultation (« je ne regarde que Hb, Plt, VGM, GB et le différentiel »).
-    # La dire une fois ici évite de décocher TIBC à chaque fois.
-    Setting(
-        "labs_always_include", "text", "group.note",
-        # La liste du médecin, telle qu'il l'a donnée : formule sanguine
-        # usuelle, ionogramme et fonction rénale, calcium, albumine, TSH, B12,
-        # HbA1c, les sérologies qu'il veut voir faites (syphilis, VIH), l'urine
-        # et les cultures. Elle sert DEUX fois : elle pré-coche ces analytes
-        # dans l'onglet de revue, et c'est elle que la consigne des pages
-        # reprend en clair (default_prompts.DOCUMENTS_PROMPT_FR/EN) — les deux
-        # listes doivent rester alignées (2026-12-07).
-        default=lambda: (
-            "globules blancs, hémoglobine, VGM, plaquettes, sodium, potassium, "
-            "créatinine, calcium, albumine, TSH, B12, syphilis, VIH, "
-            "phosphate, magnésium, HbA1c, analyse d'urine, cultures"
-        ),
-        placeholder="ex. hémoglobine, plaquettes, VGM, globules blancs",
-    ),
-    Setting(
-        "labs_always_exclude", "text", "group.note",
-        default=lambda: "",
-        placeholder="ex. TIBC, fer sérique, saturation de la transferrine",
-    ),
     _cap_temperature("gemini", "gemini", lambda: str(settings.gemini_temperature)),
     Setting(
         "gemini_thinking", "choice", "group.note",
@@ -660,9 +625,9 @@ SETTINGS: Tuple[Setting, ...] = (
     ),
     *_cap_audio("gemini", "gemini"),
     *_cap_bypass("gemini", "gemini"),
-    # Les PAGES à la génération de la note, au lieu du bloc de texte relu : le
-    # modèle voit la mise en page (deux ordonnances du même médicament, colonne
-    # « Dernière délivrance ») au lieu d'une liste déjà réconciliée. Réservé à
+    # Les PAGES à la génération de la note : le modèle voit la mise en page
+    # (deux ordonnances du même médicament, colonne « Dernière délivrance »).
+    # C'est la SEULE façon dont un document entre dans la note ; réservé à
     # Gemini, seul fournisseur qui lit un PDF — et chaque régénération renvoie
     # les pages.
     Setting(
@@ -680,7 +645,6 @@ SETTINGS: Tuple[Setting, ...] = (
         only_for=("llm_provider", "anthropic"),
     ),
     _cap_model("anthropic", "anthropic"),
-    _cap_fast("anthropic", "anthropic"),
     _cap_verify("anthropic", "anthropic"),
     _cap_temperature("anthropic", "anthropic", lambda: str(settings.gemini_temperature)),
 
@@ -694,7 +658,6 @@ SETTINGS: Tuple[Setting, ...] = (
         also_in=(("group.dictation", "openai"),),
     ),
     _cap_model("openai", "openai"),
-    _cap_fast("openai", "openai"),
     _cap_verify("openai", "openai"),
     _cap_temperature("openai", "openai", lambda: str(settings.gemini_temperature)),
 
@@ -703,7 +666,6 @@ SETTINGS: Tuple[Setting, ...] = (
     # champ y est répété via ``also_in``. Suffixe « _llm » pour ne pas entrer
     # en collision avec cohere_model, qui désigne le modèle de TRANSCRIPTION.
     _cap_model("cohere", "cohere_llm", default=lambda: COHERE_DEFAULT_LLM_MODEL),
-    _cap_fast("cohere", "cohere_llm"),
     _cap_verify("cohere", "cohere_llm"),
     _cap_temperature("cohere", "cohere_llm", lambda: str(settings.gemini_temperature)),
     Setting(
@@ -713,7 +675,6 @@ SETTINGS: Tuple[Setting, ...] = (
 
     # --- Mistral ---
     _cap_model("mistral", "mistral_llm", default=lambda: MISTRAL_DEFAULT_LLM_MODEL),
-    _cap_fast("mistral", "mistral_llm"),
     _cap_verify("mistral", "mistral_llm"),
     _cap_temperature("mistral", "mistral_llm", lambda: str(settings.gemini_temperature)),
 
@@ -733,7 +694,6 @@ SETTINGS: Tuple[Setting, ...] = (
         only_for=("llm_provider", "qwen_omni"),
     ),
     _cap_model("qwen_omni", "qwen_omni"),
-    _cap_fast("qwen_omni", "qwen_omni"),
     _cap_verify("qwen_omni", "qwen_omni"),
     _cap_temperature("qwen_omni", "qwen_omni", lambda: str(settings.gemini_temperature)),
     *_cap_audio("qwen_omni", "qwen_omni"),
@@ -754,7 +714,6 @@ SETTINGS: Tuple[Setting, ...] = (
         only_for=("llm_provider", "custom"),
     ),
     _cap_model("custom", "custom_llm", help_key=None),
-    _cap_fast("custom", "custom_llm"),
     _cap_verify("custom", "custom_llm"),
     dataclasses.replace(
         _cap_temperature("custom", "custom_llm", lambda: str(settings.gemini_temperature)),
@@ -818,7 +777,6 @@ SETTINGS: Tuple[Setting, ...] = (
         also_in=(("group.dictation", "openrouter"),),
     ),
     _cap_model("openrouter", "openrouter", default=lambda: OPENROUTER_DEFAULT_LLM_MODEL),
-    _cap_fast("openrouter", "openrouter"),
     _cap_verify("openrouter", "openrouter"),
     _cap_temperature("openrouter", "openrouter", lambda: str(settings.gemini_temperature)),
     Setting(
@@ -900,9 +858,7 @@ SETTINGS: Tuple[Setting, ...] = (
     # --- Consigne des pages jointes -----------------------------------------
     # Une consigne par langue, comme la consigne générale : la langue du
     # GABARIT décide. Elle n'est envoyée qu'avec les pages (« Envoyer les
-    # pages à la note ») ; le bloc de texte relu garde sa propre introduction,
-    # dans llm.py, parce qu'il ne transporte pas la page mais une lecture
-    # déjà réconciliée.
+    # pages à la note »), la seule façon dont un document entre dans la note.
     Setting(
         "documents_prompt_fr", "textarea", "group.note",
         default=lambda: default_prompts.DOCUMENTS_PROMPT_FR,

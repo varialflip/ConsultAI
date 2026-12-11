@@ -951,14 +951,13 @@
     // (voir connectLiveEvents) pour ne pas se les appliquer à soi-même.
     tabId: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()),
     consultationId: null,   // brouillon courant en base
-    //: Documents du brouillon, tels que renvoyés par l'API (extraction
-    //: comprise). La note de génération ne lit que les éléments cochés.
+    //: Documents du brouillon, tels que renvoyés par l'API (aperçus compris).
+    //: La note reçoit les pages ; l'onglet ne fait que les montrer.
     documents: [],
     documentsBusy: false,
     //: Limite d'un envoi de documents, lue dans /api/config (Mo). Le lot est
     //: resserré sous cette limite avant de partir — voir sendPendingDocuments.
     documentsLimitMb: 25,
-    extractingId: null,
     recording: false,
     paused: false,
     //: Pause en cours de clôture (arrêt local du MediaRecorder) : le bouton
@@ -3718,6 +3717,13 @@
     const transcript = $('transcript').value.trim();
     const tpl = currentTemplate();
 
+    const docs = state.documents || [];
+    if (!transcript && !audioOnlyReady() && docs.length && !state.llmNotePages) {
+      // Des documents seuls, mais le mode pages est inactif : ils ne peuvent
+      // pas entrer dans la note. Le dire, au lieu du « rien à mettre en forme ».
+      toast(T('doc.note_pages_required'), 'warning', 9000);
+      return;
+    }
     if (!transcript && !audioOnlyReady() && !documentsReady()) {
       toast(T('generate.empty'), 'warning');
       return;
@@ -3725,6 +3731,14 @@
     if (!tpl) {
       toast(T('generate.no_template'), 'warning');
       return;
+    }
+    // Les documents ne sont plus lus avant la note : dire ce qui ne sera pas
+    // vu (mode texte) et ce que « Validation » ne verra jamais.
+    if (docs.length && !state.llmNotePages) {
+      toast(T('doc.note_without_documents', { count: docs.length }), 'warning', 9000);
+    }
+    if (docs.length && state.secondPass) {
+      toast(T('doc.validation_without_documents'), 'warning', 9000);
     }
 
     // Régénérer remplace toujours la note affichée par la nouvelle — on ne
@@ -4111,39 +4125,13 @@
   }
 
   /**
-   * Y a-t-il des éléments de documents cochés à envoyer au modèle ? Les
-   * documents seuls suffisent à générer une note (revue du dossier avant la
-   * dictée) : on regarde ce qui entrera réellement dans la note, pas la simple
-   * présence d'un fichier.
-   *
-   * Exception : « Envoyer les pages à la note » (Gemini). Là, le PDF part tel
-   * quel et rien n'est coché — un document joint est donc une source à lui
-   * seul, comme le dit le serveur (voir _note_pages_on dans main.py).
+   * Un document joint suffit-il à générer une note ? Seulement quand
+   * « Envoyer les pages à la note » est actif (Gemini) : le PDF part tel quel,
+   * et c'est la SEULE façon dont un document entre dans la note. Ailleurs, un
+   * document n'est pas une source — l'onglet ne sert qu'à vérifier les pages.
    */
   function documentsReady() {
-    if (state.llmNotePages && (state.documents || []).length) return true;
-    return (state.documents || []).some((doc) => {
-      const extraction = doc.extraction || {};
-      const items = extraction.items || [];
-      const parId = {};
-      items.forEach((item) => { if (item && item.id) parId[item.id] = item; });
-      const medList = extraction.med_list || [];
-      const medsIncluded = medList.length
-        ? medList.some((line) => {
-            if (!line) return false;
-            if ('included' in line) return line.included !== false;
-            const sources = (line.sources || []).map((id) => parId[id]).filter(Boolean);
-            return !sources.length || sources.some((item) => item.included !== false);
-          })
-        : items.some((item) => item && item.kind === 'medications' && item.included !== false);
-      const otherIncluded = items.some(
-        (item) => item && item.kind !== 'medications' && item.included !== false,
-      );
-      const observationsIncluded = (extraction.observations || []).some(
-        (obs) => obs && obs.included,
-      );
-      return medsIncluded || otherIncluded || observationsIncluded;
-    });
+    return Boolean(state.llmNotePages && (state.documents || []).length);
   }
 
   /**
@@ -7561,9 +7549,6 @@
         if (!data.configured_available) {
           toast(T('admin.model_missing', { model: data.configured }), 'warning', 10000);
         }
-        if (data.fast_model && !data.fast_model_available) {
-          toast(T('admin.fast_model_missing', { model: data.fast_model }), 'warning', 10000);
-        }
       }
     } catch (err) {
       $('adminStatus').textContent = '';
@@ -8537,30 +8522,17 @@
   }
 
   /**
-   * Documents photographiés : un autre onglet (ou un autre appareil) a envoyé,
-   * lu ou supprimé un document de CE brouillon.
+   * Documents photographiés : un autre onglet (ou un autre appareil) a envoyé
+   * ou supprimé un document de CE brouillon.
    *
    * L'onglet qui a fait le geste s'ignore (``origin_tab``) — il a déjà mis son
    * écran à jour. Les autres relisent l'état réel plutôt que d'appliquer un
-   * différentiel : c'est le serveur qui fait foi, et une lecture d'extraction
-   * peut avoir changé beaucoup de lignes d'un coup.
+   * différentiel : c'est le serveur qui fait foi.
    */
-  function onSyncDocuments(evt) {
-    const payload = JSON.parse(evt.data);
-    if (payload.origin_tab && payload.origin_tab === state.tabId) return;
-    if (String(payload.consultation_id) !== String(state.consultationId)) return;
-    if (payload.document_id) {
-      // « Lecture en cours » : l'attente devient visible sur les autres écrans.
-      state.extractingId = String(payload.document_id);
-    }
-    loadDocuments();
-  }
-
   function onSyncDocumentsChanged(evt) {
     const payload = JSON.parse(evt.data);
     if (payload.origin_tab && payload.origin_tab === state.tabId) return;
     if (String(payload.consultation_id) !== String(state.consultationId)) return;
-    state.extractingId = null;
     loadDocuments();
   }
 
@@ -8622,7 +8594,6 @@
     liveSource.addEventListener('transcript_delta', onTranscriptDelta);
     liveSource.addEventListener('transcript_final', onTranscriptFinal);
     liveSource.addEventListener('dictation_started', onSyncDictationStarted);
-    liveSource.addEventListener('documents_reading', onSyncDocuments);
     liveSource.addEventListener('documents_changed', onSyncDocumentsChanged);
     liveSource.addEventListener('recording_added', onSyncRecording);
     liveSource.addEventListener('recording_deleted', onSyncRecording);
@@ -9247,7 +9218,7 @@
     });
   }
 
-  /** Envoie le lot : UN document côté serveur, puis lecture par le modèle. */
+  /** Envoie le lot : UN document côté serveur, sans appel au modèle. */
   async function sendPendingDocuments() {
     if (state.documentsBusy) return;
     const rows = await pendingDocs.all();
@@ -9300,19 +9271,16 @@
       }
       const form = new FormData();
       envoi.forEach((entree) => form.append('files', entree.blob, entree.name));
-      const stored = await api(`/api/consultations/${consultationId}/documents`, {
+      await api(`/api/consultations/${consultationId}/documents`, {
         method: 'POST',
         body: form,
       });
       await pendingDocs.clear();
       await renderPendingDocuments();
-      // Le document est enregistré AVANT la lecture : on bascule tout de
-      // suite sur l'onglet et on y montre l'attente. La lecture (quelques
-      // secondes) se fait sous les yeux, pas derrière un bouton figé.
+      // Le document est enregistré sans lecture : on bascule sur l'onglet,
+      // qui montre les vignettes de chaque page. Aucun modèle n'est appelé.
       await loadDocuments();
       selectDicteeTab('documents');
-      await extractDocument(stored.id);
-      await loadDocuments();
     } catch (err) {
       toast(T('doc.send_failed') + ' ' + (err.message || err), 'error');
     } finally {
@@ -9321,57 +9289,43 @@
     }
   }
 
-  async function extractDocument(documentId) {
-    const badge = $('documentsBadge');
-    if (badge) badge.classList.remove('hidden');
-    state.extractingId = String(documentId);
-    renderDocuments();
-    // La lecture n'est pas instantanée (lecture + réconciliation de la liste) :
-    // sans ce témoin, « Envoyer » semble ne rien faire tant qu'on ne rouvre
-    // pas l'onglet. Le toast persistant suit l'appel et disparaît avec lui.
-    const progress = toast(T('doc.reading'), 'info', 0);
-    try {
-      const data = await api(`/api/documents/${documentId}/extract`, { method: 'POST' });
-      // La réponse porte la lecture fraîche : sans la replacer dans l'état, la
-      // ré-extraction mettait la base à jour mais l'écran réaffichait l'ancien
-      // texte — « Relire » semblait ne rien faire.
-      const liste = state.documents || [];
-      const position = liste.findIndex((d) => String(d.id) === String(documentId));
-      if (position >= 0) liste[position] = data;
-      else liste.push(data);
-      state.documents = liste;
-    } catch (err) {
-      // Le document reste enregistré : seul l'extraction a échoué. On le dit
-      // et on laisse le bouton « Relire » pour réessayer.
-      toast(T('doc.extract_failed') + ' ' + (err.message || err), 'error');
-    } finally {
-      progress.dismiss();
-      state.extractingId = null;
-      if (badge) badge.classList.add('hidden');
-      renderDocuments();
-    }
-  }
-
   async function loadDocuments() {
     if (!state.consultationId) {
       state.documents = [];
-      state.medMerge = null;
       renderDocuments();
       return;
     }
     try {
       const data = await api(`/api/consultations/${state.consultationId}/documents`);
       state.documents = data.documents || [];
-      state.medMerge = data.med_merge || null;
     } catch (_) {
       state.documents = [];
     }
     renderDocuments();
   }
 
-  function documentKindLabel(kind) {
-    const cle = `doc.kind.${kind}`;
-    return CATALOG[cle] !== undefined ? T(cle) : kind;
+  function documentTime(doc) {
+    if (!doc.created_at) return '';
+    const date = new Date(doc.created_at);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleString(LOCALE, {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+  }
+
+  function documentStatus(doc) {
+    const meta = doc.pages_meta || {};
+    if (!Object.keys(meta).length) return '';
+    if (meta.reason === 'text') return T('doc.preview_text');
+    const pages = meta.pages || [];
+    const total = Math.max(1, Number(doc.pages || meta.count || 1));
+    const missing = Math.max(0, total - pages.length);
+    const low = pages.filter((page) => page.low_res).length;
+    const morceaux = [];
+    if (!missing && !low) morceaux.push(T('doc.preview_ok'));
+    if (low) morceaux.push(T('doc.preview_low', { count: low }));
+    if (missing) morceaux.push(T('doc.preview_missing', { count: missing }));
+    return morceaux.join(' · ');
   }
 
   function renderDocuments() {
@@ -9386,33 +9340,20 @@
     }
     if (vide) vide.classList.toggle('hidden', docs.length > 0);
     liste.innerHTML = '';
-    // Un seul médecin de famille pour la consultation : la fusion l'a résolu
-    // (médecin nommé > clinique, puis document le plus récent). Il s'affiche
-    // une fois, en tête — les blocs gardent le prescripteur de chaque
-    // document, qui est une provenance et peut être une clinique.
-    const famille = state.medMerge && state.medMerge.family_doctor;
-    if (famille && famille.name) {
-      const bandeau = document.createElement('div');
-      bandeau.className = 'text-[11px] text-slate-600 px-1';
-      const permis = famille.license ? ` (${famille.license})` : '';
-      bandeau.textContent = `${T('doc.family_doctor')} ${famille.name}${permis}`;
-      liste.appendChild(bandeau);
-    }
     docs.forEach((doc) => liste.appendChild(renderDocumentBlock(doc)));
-    // Les cases des documents changent ce qui entrera dans la note : le
-    // bouton « Mettre en forme » doit s'activer dès qu'un élément est coché,
-    // même sans transcription.
     updateActionButtons();
   }
 
   function renderDocumentBlock(doc) {
-    const extractionData = doc.extraction || {};
-    const blocs = extractionData.documents || [];
-    const items = extractionData.items || [];
-    const observations = extractionData.observations || [];
-    const entete = document.createElement('section');
-    entete.className = 'rounded-lg border border-slate-200 bg-white';
-    entete.dataset.documentId = doc.id;
+    const meta = doc.pages_meta || {};
+    const pages = meta.pages || [];
+    const parPage = {};
+    pages.forEach((page) => { parPage[Number(page.page)] = page; });
+    const total = Math.max(1, Number(doc.pages || meta.count || 1));
+
+    const section = document.createElement('section');
+    section.className = 'rounded-lg border border-slate-200 bg-white';
+    section.dataset.documentId = doc.id;
 
     const barre = document.createElement('div');
     barre.className = 'flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2';
@@ -9421,211 +9362,24 @@
     titre.textContent = doc.title || (doc.mime_type === 'application/pdf' ? 'PDF' : T('doc.photo'));
     barre.appendChild(titre);
 
-    const pages = document.createElement('span');
-    pages.className = 'text-[11px] text-slate-400';
-    pages.textContent = `${doc.pages || 1} ${T('doc.pages')}`;
-    barre.appendChild(pages);
+    const details = document.createElement('span');
+    details.className = 'text-[11px] text-slate-400';
+    const quand = documentTime(doc);
+    details.textContent = `${total} ${T('doc.pages')}${quand ? ` · ${quand}` : ''}`;
+    barre.appendChild(details);
 
-    // Combien d'éléments entreront réellement dans la note : c'est le chiffre
-    // qui compte, pas le nombre de lignes lues.
-    const compte = document.createElement('span');
-    compte.className = 'text-[11px] font-semibold text-slate-500';
-    // Le décompte suit ce qui s'affiche : les médicaments comptent par LIGNE
-    // réconciliée, pas par item lu (leur texte brut n'est plus montré).
-    const lignesListe = extractionData.med_list || [];
-    const tous = (extractionData.items || []).filter(
-      (item) => !(lignesListe.length && item.kind === 'medications'),
-    );
-    const total = tous.length + observations.length + lignesListe.length;
-    const retenus = tous.filter((i) => i.included).length
-      + observations.filter((o) => o.included).length
-      + lignesListe.filter((l) => l.included !== false).length;
-    compte.textContent = `${retenus}/${total} ${T('doc.included')}`;    barre.appendChild(compte);
-
-    // Le prescripteur de l'en-tête (« Groupe méd. : NOM (04965, M.D.) » ou une
-    // clinique « (GAP) ») : c'est lui qui remplit le champ « Médecin de
-    // famille » de la note. Il n'était visible nulle part avant la note.
-    const prescripteur = extractionData.prescriber || {};
-    if (prescripteur.name) {
-      const med = document.createElement('span');
-      med.className = 'text-[11px] text-slate-500';
-      const libelle = prescripteur.type === 'clinique'
-        ? T('doc.clinic') : T('doc.prescriber');
-      const permis = prescripteur.license ? ` (${prescripteur.license})` : '';
-      med.textContent = `${libelle} ${prescripteur.name}${permis}`;
-      med.title = med.textContent;
-      barre.appendChild(med);
-    }
-
-    // Fusion des listes : quelle liste la note écrit, quelle liste sert aux
-    // divergences. Sans ce repère, l'onglet montre deux listes équivalentes
-    // alors qu'une seule entre dans la note.
-    const fusion = state.medMerge || null;
-    const estReference = Boolean(fusion && String(fusion.reference_id) === String(doc.id));
-    // « Comparée » suppose une vraie fusion : `med_merged_json` existe aussi
-    // quand il ne porte que le médecin de famille, et la liste unique se
-    // retrouvait alors repliée, sans cases.
-    const estComparee = Boolean(
-      fusion && fusion.reference_id && !estReference && (extractionData.med_list || []).length,
-    );
-    if (estReference || estComparee) {
-      const badge = document.createElement('span');
-      badge.className = estReference
-        ? 'text-[10px] font-semibold uppercase tracking-wide text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5'
-        : 'text-[10px] font-semibold uppercase tracking-wide text-slate-500 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5';
-      badge.textContent = estReference ? T('doc.reference') : T('doc.compared');
-      badge.title = estReference ? T('doc.reference_hint') : T('doc.compared_hint');
-      barre.appendChild(badge);
-    }
-
-    // CE QUE CHAQUE PAGE A DONNÉ. Une page lue qui ne produit rien est le
-    // signe d'une photo ratée (floue, tournée, page de garde) — et c'est
-    // exactement ce qu'on ne voyait pas : le modèle le disait dans sa
-    // réponse, personne ne l'affichait. Mieux vaut le voir avant de chercher
-    // un médicament manquant dans la note.
-    const nbPages = Number(doc.pages || 1);
-    // Pages que le modèle a déclarées illisibles : on les nomme, avec sa
-    // raison (« floue »), pour que la reprise soit évidente. Sans cela, une
-    // page sautée ressemblait à une page sans contenu.
-    const illisibles = {};
-    (extractionData.unreadable || []).forEach((row) => {
-      if (row && row.page) illisibles[Number(row.page)] = row.reason || '';
-    });
-    if (nbPages > 1 || total > 0) {
-      const carte = document.createElement('div');
-      carte.className = 'flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-[11px] text-slate-500 border-b border-slate-100';
-      const notes = {};
-      const couvertureParPage = {};
-      (extractionData.coverage || []).forEach((row) => {
-        if (!row || !row.page) return;
-        const page = Number(row.page);
-        notes[page] = row.note || '';
-        couvertureParPage[page] = row;
-      });
-      const documentsParId = {};
-      (extractionData.documents || []).forEach((d) => {
-        if (d && d.id) documentsParId[d.id] = d;
-      });
-      const pagesManquantes = new Set((extractionData.missing || []).map(Number));
-      for (let page = 1; page <= nbPages; page += 1) {
-        const surPage = tous.filter((i) => Number(i.source_page) === page);
-        const couverture = couvertureParPage[page];
-        const docPage = couverture && couverture.document_id
-          ? documentsParId[couverture.document_id] : null;
-        const typesPage = docPage
-          ? [documentKindLabel(docPage.kind)]
-          : (extractionData.documents || [])
-            .filter((d) => (d.pages || []).map(Number).includes(page))
-            .map((d) => documentKindLabel(d.kind));
-        const morceau = document.createElement('span');
-        const floue = illisibles[page] !== undefined;
-        const lue = Boolean(couverture);
-        const manquante = pagesManquantes.has(page);
-        const vide = surPage.length === 0 && nbPages > 1;
-        // Une page LUE qui ne produit aucun élément n'est pas une photo ratée :
-        // elle peut être une continuation de liste ou un doublon. On l'affiche
-        // avec le type du document et « (0) », sans alarme ; le motif éventuel
-        // du modèle est en infobulle. Seule une page NON couverte (ou déclarée
-        // illisible) mérite « rien d'exploitable — vérifier la photo ».
-        const alerte = floue || (vide && !lue);
-        morceau.className = alerte ? 'text-amber-600 font-medium' : '';
-        if (floue) {
-          morceau.textContent = `${T('doc.page')} ${page} — ${T('doc.page_unreadable')}`;
-          morceau.title = illisibles[page];
-        } else if (vide && !lue) {
-          morceau.textContent = manquante
-            ? `${T('doc.page')} ${page} — ${T('doc.page_missing')}`
-            : `${T('doc.page')} ${page} — ${T('doc.page_nothing')}`;
-          morceau.title = manquante ? T('doc.page_missing') : T('doc.page_nothing');
-        } else {
-          morceau.textContent = `${T('doc.page')} ${page} · ${typesPage[0] || T('doc.other_doc')} (${surPage.length})`;
-          if (notes[page]) morceau.title = notes[page];
-          else if (vide && lue) morceau.title = T('doc.page_read_nothing');
-        }
-        carte.appendChild(morceau);
-      }
-      entete.appendChild(carte);
-    }
-
-    // Pages que le modèle n'a pas rendues : on le dit, sans rien bloquer et
-    // sans jeter la lecture des autres.
-    const manquantes = extractionData.missing || [];
-    if (manquantes.length) {
-      const oubli = document.createElement('span');
-      oubli.className = 'text-[11px] text-amber-600';
-      oubli.textContent = `${T('doc.missing_pages')} ${manquantes.join(', ')}`;
-      barre.appendChild(oubli);
-    }
-    // Pages déclarées illisibles : le document reste utilisable, mais la
-    // reprise doit sauter aux yeux — une page floue, c'est du contenu absent
-    // de la note sans que rien ne le dise.
-    const pagesIllisibles = Object.keys(illisibles).map(Number).sort((a, b) => a - b);
-    if (pagesIllisibles.length) {
-      const avertissement = document.createElement('span');
-      avertissement.className = 'text-[11px] text-amber-600 font-medium';
-      avertissement.textContent = T('doc.unreadable_pages', { pages: pagesIllisibles.join(', ') });
-      avertissement.title = pagesIllisibles
-        .map((page) => `${page} : ${illisibles[page] || '—'}`).join(' · ');
-      barre.appendChild(avertissement);
-    }
-
-    const select = document.createElement('select');
-    select.className = 'ml-auto rounded border-slate-300 text-[11px] py-0.5';
-    ['medications', 'history', 'labs', 'imaging', 'other'].forEach((kind) => {
-      const option = document.createElement('option');
-      option.value = kind;
-      option.textContent = documentKindLabel(kind);
-      option.selected = (doc.kind || 'other') === kind;
-      select.appendChild(option);
-    });
-    select.addEventListener('change', async () => {
-      try {
-        await api(`/api/documents/${doc.id}`, {
-          method: 'PATCH',
-          body: { kind: select.value },
-        });
-        doc.kind = select.value;
-      } catch (err) {
-        toast(T('doc.save_failed'), 'error');
-      }
-    });
-    barre.appendChild(select);
+    const statut = document.createElement('span');
+    statut.className = 'text-[11px] text-slate-500';
+    statut.textContent = documentStatus(doc);
+    barre.appendChild(statut);
 
     const lien = document.createElement('a');
     lien.href = `/api/documents/${doc.id}/file`;
     lien.target = '_blank';
     lien.rel = 'noopener';
-    lien.className = 'text-[11px] text-slate-500 underline';
+    lien.className = 'ml-auto text-[11px] text-slate-500 underline';
     lien.textContent = T('doc.view');
     barre.appendChild(lien);
-
-    // Tout cocher / tout décocher : un document entier reconnu « autre »
-    // (photo d'écran, en-tête, page de garde) arrive décoché — c'est le bon
-    // défaut, mais cocher douze lignes une par une ne l'est pas.
-    const tout = document.createElement('button');
-    tout.type = 'button';
-    tout.className = 'text-[11px] text-slate-500 underline';
-    tout.textContent = T('doc.check_all');
-    tout.addEventListener('click', () => {
-      const cases = entete.querySelectorAll('[data-role="include"]');
-      const toutesCochees = Array.from(cases).every((c) => c.checked);
-      cases.forEach((c) => { c.checked = !toutesCochees; });
-      tout.textContent = toutesCochees ? T('doc.check_all') : T('doc.uncheck_all');
-      saveDocumentReview(doc, entete);
-    });
-    barre.appendChild(tout);
-
-    const relire = document.createElement('button');
-    relire.type = 'button';
-    relire.className = 'text-[11px] text-slate-500 underline';
-    relire.textContent = T('doc.reread');
-    relire.addEventListener('click', async () => {
-      if (!confirm(T('doc.reread_confirm'))) return;
-      relire.disabled = true;
-      await extractDocument(doc.id);
-      await loadDocuments();
-    });
-    barre.appendChild(relire);
 
     const supprimer = document.createElement('button');
     supprimer.type = 'button';
@@ -9641,246 +9395,83 @@
       }
     });
     barre.appendChild(supprimer);
-
-    entete.appendChild(barre);
-
-    // Ce que la lecture PRODUIT, pas seulement ce qu'elle lit : la liste
-    // réconciliée est ce qui entre dans la note (conditionnements fondus,
-    // dose administrée, cours terminé en fin de liste). Sans elle, l'onglet
-    // ne montrait que le texte OCR et il fallait générer la note pour voir le
-    // résultat.
-    const reconciliees = extractionData.med_list || [];
-    if (reconciliees.length && estComparee) {
-      // Liste comparée : elle n'entre pas dans la note. Repliée, sans cases —
-      // deux listes dépliées donnaient l'impression qu'il fallait les traiter
-      // toutes les deux.
-      const details = document.createElement('details');
-      details.className = 'px-3 py-2 border-b border-slate-100 bg-slate-50/60';
-      const resume = document.createElement('summary');
-      resume.className = 'text-[11px] text-slate-500 cursor-pointer';
-      resume.textContent = `${T('doc.compared_list')} · ${reconciliees.length} ${T('doc.lines')} — ${T('doc.compared_hint')}`;
-      details.appendChild(resume);
-      const ul = document.createElement('ul');
-      ul.className = 'mt-1 text-[12px] leading-snug text-slate-400';
-      reconciliees.forEach((entry) => {
-        const li = document.createElement('li');
-        li.textContent = entry.line;
-        ul.appendChild(li);
-      });
-      details.appendChild(ul);
-      entete.appendChild(details);
-    } else if (reconciliees.length) {
-      const panneau = document.createElement('div');
-      panneau.className = 'px-3 py-2 border-b border-slate-100 bg-slate-50/60';
-      const titreListe = document.createElement('div');
-      titreListe.className = 'text-[11px] font-semibold uppercase tracking-wide text-slate-500';
-      titreListe.textContent = `${T('doc.reconciled')} · ${reconciliees.length}`;
-      panneau.appendChild(titreListe);
-      const ul = document.createElement('ul');
-      ul.className = 'mt-0.5 space-y-0.5 text-[12px] leading-snug text-slate-700';
-      reconciliees.forEach((entry, position) => {
-        const ligne = document.createElement('li');
-        ligne.dataset.role = 'line';
-        ligne.className = 'flex items-start gap-2 rounded px-1 py-0.5 hover:bg-white';
-        const case_ = document.createElement('input');
-        case_.type = 'checkbox';
-        case_.className = 'mt-0.5 shrink-0 rounded border-slate-300';
-        case_.dataset.role = 'include';
-        case_.dataset.index = String(position);
-        case_.checked = entry.included !== false;
-        case_.addEventListener('change', () => scheduleDocumentReview(doc, entete));
-        const zone = document.createElement('div');
-        zone.className = 'flex-1 min-w-0';
-        const champ = document.createElement('textarea');
-        champ.value = entry.line || '';
-        champ.rows = 1;
-        champ.className = 'w-full resize-y rounded border-slate-200 text-[12px] leading-snug py-0.5 px-1 focus:border-slate-400 focus:ring-0';
-        champ.dataset.role = 'text';
-        // La ligne EST ce qui entre dans la note : elle s'édite ici, comme le
-        // texte des items d'historique ou de laboratoire.
-        champ.addEventListener('input', () => scheduleDocumentReview(doc, entete));
-        zone.appendChild(champ);
-        // Dernière délivrance : un fait imprimé sur le DSQ (colonnes
-        // « Dernière délivrance » et « Statut »), qui décide de la place de
-        // la ligne dans la note. Affiché seulement quand il existe.
-        const details = [];
-        if (entry.last_fill) {
-          const jours = Number(entry.delay_days);
-          details.push(Number.isFinite(jours)
-            ? T('doc.fill_info', { date: entry.last_fill, days: jours })
-            : T('doc.fill_date', { date: entry.last_fill }));
-        }
-        // La date tranche : un statut imprimé à côté d'une délivrance récente
-        // ne décrit qu'un renouvellement à venir (« En att » sur le DSQ).
-        if (entry.pending) {
-          details.push(T('doc.fill_pending'));
-        } else if (!entry.last_fill && entry.status) {
-          details.push(entry.status);
-        }
-        if (details.length) {
-          const info = document.createElement('div');
-          info.className = (entry.stale || entry.pending)
-            ? 'text-[10px] font-medium text-amber-600'
-            : 'text-[10px] text-slate-400';
-          info.textContent = details.join(' · ');
-          zone.appendChild(info);
-        }
-        ligne.append(case_, zone);
-        ul.appendChild(ligne);
-      });
-      panneau.appendChild(ul);
-      // Les écarts décidés à l'import : ils s'écrivent en prose dans la note,
-      // sous la liste, et se lisent ici avant de générer.
-      if (estReference && fusion && fusion.divergences) {
-        const ecarts = document.createElement('div');
-        ecarts.className = 'mt-1 border-t border-slate-200 pt-1 text-[12px] italic text-slate-600';
-        ecarts.textContent = `${T('doc.divergences')} ${fusion.divergences}`;
-        panneau.appendChild(ecarts);
-      }
-      entete.appendChild(panneau);
-    }
+    section.appendChild(barre);
 
     const corps = document.createElement('div');
-    corps.className = 'p-3 space-y-3';
+    corps.className = 'p-3';
+    const consigne = document.createElement('p');
+    consigne.className = 'text-[11px] text-slate-400 mb-2';
+    consigne.textContent = T('doc.preview_hint');
+    corps.appendChild(consigne);
 
-    if (!items.length && !observations.length) {
-      const attente = document.createElement('p');
-      attente.className = 'italic text-slate-400 text-xs';
-      attente.textContent = state.extractingId === String(doc.id)
-        ? T('doc.reading')
-        : (extractionData.documents ? T('doc.nothing_kept') : T('doc.not_read'));
-      corps.appendChild(attente);
+    const bande = document.createElement('div');
+    bande.className = 'flex gap-2 overflow-x-auto thin-scroll pb-1';
+    for (let page = 1; page <= total; page += 1) {
+      bande.appendChild(renderPageTile(doc, page, parPage[page], meta.reason));
     }
-
-    // Un sous-bloc par DOCUMENT logique reconnu (le modèle peut en voir
-    // plusieurs dans un même envoi).
-    blocs.forEach((bloc) => {
-      // Les médicaments ne s'affichent plus en lignes brutes : la liste
-      // réconciliée au-dessus porte l'arbitrage (une case par ligne).
-      const duBloc = items.filter(
-        (item) => (item.document_id || 'd1') === bloc.id
-          && !(reconciliees.length && item.kind === 'medications'),
-      );
-      if (!duBloc.length) return;
-      const titreBloc = document.createElement('div');
-      titreBloc.className = 'text-[11px] font-semibold uppercase tracking-wide text-slate-500';
-      titreBloc.textContent = `${documentKindLabel(bloc.kind)} · ${T('doc.pages')} ${(bloc.pages || []).join(', ')}`;
-      corps.appendChild(titreBloc);
-      duBloc.forEach((item) => corps.appendChild(
-        renderDocumentItem(doc, item, false, items.indexOf(item)),
-      ));
-    });
-
-    if (observations.length) {
-      const titreObs = document.createElement('div');
-      titreObs.className = 'text-[11px] font-semibold uppercase tracking-wide text-violet-600 mt-2';
-      titreObs.textContent = T('doc.observations');
-      corps.appendChild(titreObs);
-      observations.forEach((obs) => corps.appendChild(
-        renderDocumentItem(doc, obs, true, observations.indexOf(obs)),
-      ));
-    }
-
-    entete.appendChild(corps);
-    // Toute modification (case ou texte) part au serveur après une pause :
-    // l'arbitrage survit à la fermeture de l'onglet.
-    entete.addEventListener('input', () => scheduleDocumentReview(doc, entete));
-    entete.addEventListener('change', () => {
-      // Le compteur se met à jour tout de suite : c'est lui qui dit si l'on
-      // est en train de verser la page entière ou seulement l'essentiel.
-      const cases = entete.querySelectorAll('[data-role="include"]');
-      const n = Array.from(cases).filter((c) => c.checked).length;
-      if (cases.length) compte.textContent = `${n}/${cases.length} ${T('doc.included')}`;
-      scheduleDocumentReview(doc, entete);
-    });
-    return entete;
+    corps.appendChild(bande);
+    section.appendChild(corps);
+    return section;
   }
 
-  function renderDocumentItem(doc, item, estObservation, index) {
-    // PAS de <label> autour de la zone de texte : un clic dans le champ
-    // basculerait la case. La case reste donc seule dans son enveloppe.
-    const ligne = document.createElement('div');
-    ligne.dataset.role = estObservation ? 'observation' : 'item';
-    ligne.className = 'flex items-start gap-2 rounded px-1 py-0.5 hover:bg-slate-50';
-    const case_ = document.createElement('input');
-    case_.type = 'checkbox';
-    case_.className = 'mt-0.5 shrink-0 rounded border-slate-300';
-    case_.checked = Boolean(item.included);
-    case_.dataset.role = 'include';
-    case_.dataset.index = String(index);
-    const zone = document.createElement('div');
-    zone.className = 'flex-1 min-w-0';
-    const champ = document.createElement('textarea');
-    champ.value = item.text || '';
-    champ.rows = Math.min(6, Math.max(1, Math.ceil((item.text || '').length / 70)));
-    champ.className = 'w-full resize-y rounded border-slate-200 text-[12px] leading-snug py-0.5 px-1 focus:border-slate-400 focus:ring-0';
-    champ.dataset.role = 'text';
-    zone.appendChild(champ);
-    // Provenance : la ligne IMPRIMÉE reste accessible en infobulle. Aucun
-    // avertissement de « normalisation » : le texte affiché est celui du
-    // modèle, éditable, et c'est le médecin qui juge.
-    if (item.fields && item.fields.as_printed) champ.title = item.fields.as_printed;
-    if (item.source_page) {
-      const source = document.createElement('span');
-      source.className = 'text-[10px] text-slate-400';
-      source.textContent = `${T('doc.page')} ${item.source_page}`;
-      zone.appendChild(source);
+  function renderPageTile(doc, page, info, reason) {
+    const lien = document.createElement('a');
+    lien.href = `/api/documents/${doc.id}/pages/${page}`;
+    lien.target = '_blank';
+    lien.rel = 'noopener';
+    lien.className = 'shrink-0 w-24 text-center';
+
+    const cadre = document.createElement('div');
+    cadre.className = 'w-24 h-28 rounded border border-slate-200 bg-white grid place-items-center overflow-hidden';
+    lien.appendChild(cadre);
+
+    const legende = document.createElement('div');
+    legende.className = 'mt-0.5 text-[10px] text-slate-400 leading-tight';
+    lien.appendChild(legende);
+
+    if (!info) {
+      // PDF sans JPEG (texte vectoriel, PNG encapsulé) : la page se lit dans
+      // le PDF, pas en vignette. Ce n'est pas une erreur du document — le
+      // clic ouvre le document entier, pas une URL de page sans image.
+      lien.href = `/api/documents/${doc.id}/file`;
+      cadre.className += ' border-dashed';
+      const texte = document.createElement('span');
+      texte.className = 'px-1 text-[10px] text-slate-500';
+      texte.textContent = reason === 'text'
+        ? T('doc.preview_text')
+        : T('doc.preview_unavailable');
+      cadre.appendChild(texte);
+      legende.textContent = `${T('doc.page')} ${page}`;
+      return lien;
     }
-    if (estObservation) ligne.classList.add('bg-violet-50');
-    ligne.appendChild(case_);
-    ligne.appendChild(zone);
-    return ligne;
-  }
 
-  let documentReviewTimers = new WeakMap();
-
-  function scheduleDocumentReview(doc, element) {
-    const precedent = documentReviewTimers.get(element);
-    if (precedent) clearTimeout(precedent);
-    documentReviewTimers.set(element, setTimeout(() => saveDocumentReview(doc, element), 800));
-  }
-
-  async function saveDocumentReview(doc, element) {
-    const items = [];
-    const observations = [];
-    const lines = [];
-    // Les listes sont reconstruites dans l'ordre du DOM : lignes réconciliées,
-    // éléments, puis observations.
-    element.querySelectorAll('[data-role="include"]').forEach((box) => {
-      const ligne = box.closest('[data-role="item"], [data-role="observation"], [data-role="line"]');
-      const role = ligne ? ligne.dataset.role : 'item';
-      const entree = {
-        index: Number(box.dataset.index),
-        included: box.checked,
-      };
-      if (role === 'line') {
-        const champ = box.parentElement.querySelector('[data-role="text"]');
-        lines.push({
-          index: Number(box.dataset.index),
-          included: box.checked,
-          text: champ ? champ.value : '',
-        });
-        return;
-      }
-      const champ = box.parentElement.querySelector('[data-role="text"]');
-      entree.text = champ ? champ.value : '';
-      if (role === 'observation') observations.push(entree);
-      else items.push(entree);
+    const img = document.createElement('img');
+    img.src = `/api/documents/${doc.id}/pages/${page}?thumb=1`;
+    img.loading = 'lazy';
+    img.alt = `${T('doc.page')} ${page}`;
+    img.className = 'w-full h-full object-contain';
+    img.addEventListener('error', () => {
+      cadre.innerHTML = '';
+      cadre.className += ' border-dashed';
+      const texte = document.createElement('span');
+      texte.className = 'px-1 text-[10px] text-slate-500';
+      texte.textContent = T('doc.preview_failed');
+      cadre.appendChild(texte);
     });
-    try {
-      const data = await api(`/api/documents/${doc.id}/review`, {
-        method: 'POST',
-        body: { items, observations, lines },
-      });
-      doc.extraction = data.extraction;
-    } catch (err) {
-      toast(T('doc.save_failed'), 'error');
+    cadre.appendChild(img);
+
+    const dims = info.width && info.height ? `${info.width}×${info.height}` : '';
+    legende.textContent = `${T('doc.page')} ${page}${dims ? ` · ${dims}` : ''}`;
+    if (info.low_res) {
+      legende.className = 'mt-0.5 text-[10px] font-medium text-amber-600 leading-tight';
+      legende.textContent += ` · ${T('doc.preview_low_res')}`;
     }
+    return lien;
   }
 
   async function init() {
     // Date du jour pré-remplie : c'est le cas de très loin le plus fréquent,
-    // et une valeur déjà présente n'est jamais écrasée par l'extraction.
+    // et une valeur déjà présente n'est jamais écrasée.
     $('metaDate').value = new Date().toISOString().slice(0, 10);
 
     // --- Enregistrement ---

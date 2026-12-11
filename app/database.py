@@ -344,10 +344,6 @@ class Consultation(Base):
     #: tokens, modèle, latence). Persistée tant que le transcript existe ;
     #: invalidée par retranscription, import ou édition manuelle. JSON.
     med_region_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    #: Fusion des listes de médicaments quand plusieurs documents en portent
-    #: (DSQ + hospitalisation en cours) : document de référence et écarts en
-    #: prose. JSON. Nullable : zéro ou une seule liste.
-    med_merged_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -456,15 +452,14 @@ class Document(Base):
     bilan, antécédents).
 
     Distinct de ``Recording`` à dessein : la sémantique n'a rien à voir (le
-    premier est écouté dans une balise ``<audio>``, le second est lu par le
-    modèle), et un document peut porter PLUSIEURS pages dans un seul fichier —
-    un PDF de cinq pages reste UN document. C'est aussi l'unité que le modèle
-    segmente : une photo = un document, un PDF = un document.
+    premier est écouté dans une balise ``<audio>``, le second est montré en
+    aperçu), et un document peut porter PLUSIEURS pages dans un seul fichier —
+    un PDF de cinq pages reste UN document.
 
-    ``extraction_json`` porte la réponse structurée du modèle **et** l'état de
-    la revue (texte édité, cases cochées) : le recalculer à chaque ouverture
-    ferait perdre l'arbitrage du clinicien, qui est le vrai travail humain de
-    cette étape.
+    ``pages_json`` porte ce que le serveur sait des pages sans appeler de
+    modèle : nombre, dimensions des JPEG, et si une vignette peut être tirée.
+    C'est un fait sur le fichier (aperçu possible, basse résolution), jamais
+    un verdict de lisibilité.
 
     Comme pour ``Recording``, ``owner`` est dupliqué depuis la consultation :
     le contrôle d'accès est le seul endroit où une jointure oubliée coûterait
@@ -482,12 +477,17 @@ class Document(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     pages: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
-    # medications | history | labs | imaging | other — proposé par le modèle,
-    # corrigeable dans l'onglet Documents.
-    kind: Mapped[str] = mapped_column(String(20), default="other", nullable=False)
     title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
-    # Réponse du modèle + revue (voir app/extraction.py). Vide tant que
-    # l'extraction n'a pas tourné.
+    #: Ce que le serveur sait des pages sans appeler de modèle : dimensions,
+    #: vignette possible, basse résolution. Voir ``documents.inspect_pages``.
+    pages_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+    #: Colonnes de l'ancienne « première lecture », gardées pour deux raisons :
+    #: le schéma existant les déclare NOT NULL (un INSERT les omettant
+    #: échouerait), et un retour à l'image précédente doit encore démarrer.
+    #: L'application ne les lit ni ne les remplit ; le contenu patient est
+    #: effacé au démarrage (``migrate_clear_document_extraction``).
+    kind: Mapped[str] = mapped_column(String(20), default="other", nullable=False)
     extraction_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
     extraction_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     extracted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -501,9 +501,7 @@ class Document(Base):
             "mime_type": self.mime_type,
             "size_bytes": self.size_bytes,
             "pages": self.pages,
-            "kind": self.kind,
             "title": self.title,
-            "extracted_at": _iso(self.extracted_at),
             "created_at": _iso(self.created_at),
         }
 
@@ -3121,7 +3119,9 @@ _ADDED_COLUMNS = {
         ("normalized_transcript", "TEXT"),
         ("inline_fixed_json", "TEXT"),
         ("med_region_json", "TEXT"),
-        ("med_merged_json", "TEXT"),
+    ],
+    "documents": [
+        ("pages_json", "TEXT NOT NULL DEFAULT ''"),
     ],
     "usage_events": [
         ("audio_prompt_tokens", "INTEGER"),
@@ -3153,6 +3153,47 @@ def _add_missing_columns() -> None:
                     f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"
                 )
                 logger.info("Migration : colonne %s.%s ajoutée", table, name)
+
+
+def migrate_clear_document_extraction() -> None:
+    """
+    Efface les lectures de documents de l'ancienne première passe.
+
+    L'extraction (``documents.extraction_json``) et la fusion des listes
+    (``consultations.med_merged_json``) ne sont plus lues ni écrites : la note
+    reçoit les pages, et l'onglet Documents n'affiche plus qu'un aperçu. On
+    garde les COLONNES — un retour à l'image précédente doit encore pouvoir
+    démarrer — mais leur contenu dérivé du patient n'a plus de raison de
+    rester en base ni dans les sauvegardes suivantes.
+    """
+    with engine.begin() as connection:
+        colonnes = {
+            row[1] for row in connection.exec_driver_sql("PRAGMA table_info(documents)")
+        }
+        if "extraction_json" in colonnes:
+            effaces = connection.exec_driver_sql(
+                "UPDATE documents SET extraction_json = '' "
+                "WHERE extraction_json IS NOT NULL AND extraction_json <> ''"
+            ).rowcount
+            if effaces:
+                logger.info(
+                    "Migration : lecture de documents effacée sur %d document(s)",
+                    effaces,
+                )
+        colonnes = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info(consultations)")
+        }
+        if "med_merged_json" in colonnes:
+            effaces = connection.exec_driver_sql(
+                "UPDATE consultations SET med_merged_json = NULL "
+                "WHERE med_merged_json IS NOT NULL"
+            ).rowcount
+            if effaces:
+                logger.info(
+                    "Migration : fusion de listes effacée sur %d consultation(s)",
+                    effaces,
+                )
 
 
 def migrate_denominalize(db: Session) -> int:
@@ -3197,6 +3238,7 @@ def init_db() -> None:
     """Crée les tables si nécessaire puis amorce les gabarits. Appelé au démarrage."""
     Base.metadata.create_all(bind=engine)
     _add_missing_columns()
+    migrate_clear_document_extraction()
     with SessionLocal() as db:
         # L'ordre compte : on purge les anciens défauts AVANT d'amorcer, pour
         # qu'un nom réutilisé ne fasse pas échouer la contrainte d'unicité.

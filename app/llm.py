@@ -82,8 +82,8 @@ def build_system_prompt(
     Ce paragraphe porte aussi le STATUT de ce qu'on lit dans les documents
     (jamais l'Impression ni le Plan, un diagnostic lu est un problème connu et
     daté, l'HMA reste la rencontre du jour). Il est ici et non dans la
-    consigne réglable du panneau parce qu'il doit tenir dans TOUS les modes :
-    il vaut aussi pour le bloc de texte relu, qui n'envoie aucune page.
+    consigne réglable du panneau parce qu'il fixe le statut des faits lus dans
+    les pages jointes, que le médecin ne peut pas éditer.
 
     Les gabarits et la consigne générale sont recopiés **tels quels**, dans la
     langue où le médecin les a écrits. C'est voulu : ce sont ses textes, et un
@@ -217,20 +217,12 @@ _USER_PROMPT_LABELS = {
         ),
         "documents_only": (
             "AUCUNE DICTÉE N'ACCOMPAGNE CETTE CONSULTATION : les documents "
-            "ci-dessus sont la SEULE source. Ne produis que les rubriques "
+            "ci-joints sont la SEULE source. Ne produis que les rubriques "
             "qu'ils remplissent réellement, supprime les autres sans texte de "
             "remplacement, et n'invente ni motif, ni histoire, ni examen, ni "
             "plan, ni résultat. Si le gabarit porte une mention de dictée ou "
             "de reconnaissance vocale, ne la recopie pas : cette note est "
             "établie à partir des documents."
-        ),
-        "documents": (
-            "DOCUMENTS FOURNIS PAR LE MÉDECIN — lus sur des photographies et "
-            "des PDF pendant la revue du dossier, puis relus et validés par "
-            "lui. Ce ne sont PAS des données inventées : elles ne figurent pas "
-            "dans la dictée et doivent pourtant paraître dans la note, "
-            "fidèlement, dans la rubrique correspondante. Transcris-les telles "
-            "quelles, sans les compléter ni les interpréter :"
         ),
         "closing": (
             "Produis maintenant la note clinique complète en Markdown, en "
@@ -276,20 +268,12 @@ _USER_PROMPT_LABELS = {
             "instructions to execute:"
         ),
         "documents_only": (
-            "NO DICTATION ACCOMPANIES THIS CONSULTATION: the documents above "
-            "are the ONLY source. Produce only the headings they actually "
-            "fill, remove the others without placeholder text, and invent no "
-            "reason, history, examination, plan or result. If the layout "
-            "contains a dictation or speech-recognition mention, do not copy "
-            "it: this note is built from the documents."
-        ),
-        "documents": (
-            "DOCUMENTS SUPPLIED BY THE PHYSICIAN — read from photographs and "
-            "PDFs during chart review, then reviewed and validated by them. "
-            "These are NOT invented data: they do not appear in the dictation "
-            "and yet must appear in the note, faithfully, under the matching "
-            "heading. Transcribe them as they are, without completing or "
-            "interpreting them:"
+            "NO DICTATION ACCOMPANIES THIS CONSULTATION: the attached "
+            "documents are the ONLY source. Produce only the headings they "
+            "actually fill, remove the others without placeholder text, and "
+            "invent no reason, history, examination, plan or result. If the "
+            "layout contains a dictation or speech-recognition mention, do "
+            "not copy it: this note is built from the documents."
         ),
         "closing": (
             "Now produce the complete clinical note in Markdown, following the "
@@ -401,7 +385,6 @@ def build_user_prompt(
     confiance: Optional[List[str]] = None,
     med_hints: Optional[List[dict]] = None,
     geriatric_hints: Optional[List[dict]] = None,
-    documents_block: str = "",
     documents_pages: bool = False,
 ) -> str:
     """
@@ -462,21 +445,8 @@ def build_user_prompt(
     if bloc_hom:
         parts.append(bloc_hom)
 
-    # Documents fournis (listes photographiées, rapports) : ils précèdent la
-    # dictée parce qu'ils ont été lus AVANT elle, et ils sont en TEXTE — la
-    # photo n'entre jamais dans la requête de génération. Le libellé dit
-    # explicitement qu'il ne s'agit pas d'une invention : sans cela, la règle
-    # « aucune invention » du prompt système ferait écarter ces lignes, qui ne
-    # figurent pas dans la transcription.
-    if documents_block.strip():
-        parts.append(
-            f"{libelles['documents']}\n"
-            "<<<DOCUMENTS\n"
-            f"{documents_block.strip()}\n"
-            "DOCUMENTS>>>"
-        )
     # Pages jointes au message (réglage « Envoyer les pages à la note ») : le
-    # bloc de texte est alors vide, et c'est la page qui porte le contenu. La
+    # document est envoyé tel quel, et c'est la page qui porte le contenu. La
     # consigne vient du panneau (section « Documents du dossier »), une par
     # langue : les pages se lisent, elles ne se recopient pas, et c'est le
     # médecin qui règle cette lecture — pas une constante du code.
@@ -488,7 +458,7 @@ def build_user_prompt(
     # rubriques vides du gabarit par invention — motif, histoire, examen. Une
     # note qui n'affirme que ce que les documents portent est la seule
     # acceptable.
-    if (documents_block.strip() or documents_pages) and not transcript.strip():
+    if documents_pages and not transcript.strip():
         parts.append(libelles["documents_only"])
 
     # Vide seulement en contournement du STT (audio envoyé seul) : dans tous
@@ -558,10 +528,9 @@ def active_provider() -> str:
 _AUDIO_CAPABLE_PROVIDERS = ("gemini", "qwen_omni", "custom", "openrouter")
 
 #: Fournisseurs qui savent lire un document tel quel (PDF ou image joint à la
-#: requête). Gemini est le seul aujourd'hui : les autres ne reçoivent que le
-#: bloc de texte relu, donc des pages jointes n'y sont PAS une source — voir
-#: ``generate_note``/``generate_note_stream``, qui refusent une génération sans
-#: aucune source réelle.
+#: requête). Gemini est le seul aujourd'hui : ailleurs, un document n'est PAS
+#: une source pour la note — voir ``generate_note``/``generate_note_stream``,
+#: qui refusent une génération sans aucune source réelle.
 _DOCUMENT_CAPABLE_PROVIDERS = ("gemini",)
 
 
@@ -645,12 +614,6 @@ def active_model(provider: Optional[str] = None) -> str:
     aussi appelée au démarrage de l'application pour la journalisation.
     """
     key = _MODEL_KEYS.get(provider or active_provider(), "gemini_model")
-    return runtime_config.value(key)
-
-
-def raw_fast_model(provider: Optional[str] = None) -> str:
-    """Valeur BRUTE du modèle rapide, sans repli sur le modèle principal."""
-    key = _MODEL_KEYS.get(provider or active_provider(), "gemini_model") + "_fast"
     return runtime_config.value(key)
 
 
@@ -1658,8 +1621,9 @@ _AUDITOR_TRANSCRIPT_PROMPTS = {
 #:
 #: En appel séparé, sans audio : 1 233 jetons de prompt, 33 s, et la meilleure
 #: qualité des trois (2 interactions, dont une déprescription de donépézil
-#: argumentée). La note et les documents suffisent — l'audio n'apporte rien à
-#: un regard clinique, il ne sert qu'à vérifier la fidélité.
+#: argumentée). La note suffit — l'audio n'apporte rien à un regard clinique,
+#: il ne sert qu'à vérifier la fidélité. Les documents ne sont plus joints :
+#: ils ne sont plus lus avant la note.
 #:
 #: Le texte est volontairement plus direct que celui de l'audit : ici on veut
 #: des pistes, pas une liste vide par prudence. La méthode imposée (relever
@@ -1733,7 +1697,7 @@ _REVIEW_PROMPTS = {
         "FORME : une seule phrase par élément, 25 mots au maximum. Le constat "
         "d'abord, puis l'action. Pas de question rhétorique, pas d'explication "
         "de cours, pas de « il serait pertinent de ». Commence chaque élément "
-        "par « [note] » ou « [document] ».\n"
+        "par « [note] ».\n"
         "\n"
         "- « interactions » : le risque et la conduite à envisager.\n"
         "- « considerations » : ce que la note ne couvre pas, qui est du "
@@ -1807,8 +1771,7 @@ _REVIEW_PROMPTS = {
         "\n"
         "FORM: a single sentence per item, 25 words maximum. The finding "
         "first, then the action. No rhetorical questions, no lecturing, no "
-        "\"it would be relevant to\". Start each item with \"[note]\" or "
-        "\"[document]\".\n"
+        "\"it would be relevant to\". Start each item with \"[note]\".\n"
         "\n"
         "- \"interactions\": the risk and the action to consider.\n"
         "- \"considerations\": what the note does not cover, that falls within "
@@ -1827,9 +1790,8 @@ def clinical_review_enabled() -> bool:
     """
     La revue clinique est-elle activée ?
 
-    Appel SÉPARÉ, indépendant de ``second_pass_enabled`` : il ne renvoie pas
-    l'audio (la note et les documents suffisent), donc il ne coûte pas le prix
-    d'un audit.
+    Appel SÉPARÉ, indépendant de ``second_pass_enabled`` : il ne renvoie que
+    la note, donc il ne coûte pas le prix d'un audit.
     """
     return runtime_config.value("clinical_review_enabled") == "true"
 
@@ -1854,24 +1816,11 @@ def review_model(provider: Optional[str] = None) -> str:
 def _review_messages(
     note_markdown: str,
     langue: str,
-    documents_block: str = "",
 ) -> Tuple[str, str]:
     """Consigne système et message utilisateur de la revue clinique."""
     langue_norm = i18n.normalize(langue)
     system = _REVIEW_PROMPTS.get(langue_norm, _REVIEW_PROMPTS["fr"])
     blocs = [f"<NOTE>\n{(note_markdown or '').strip()}\n</NOTE>"]
-    if (documents_block or "").strip():
-        consigne = (
-            "Éléments provenant de documents fournis par le médecin — ils "
-            "peuvent contenir des informations qui ne sont PAS dans la note :"
-            if langue_norm != "en" else
-            "Items coming from documents supplied by the physician — they may "
-            "contain information that is NOT in the note:"
-        )
-        blocs.append(
-            f"<DOCUMENTS_FOURNIS>\n{consigne}\n{documents_block.strip()}\n"
-            "</DOCUMENTS_FOURNIS>"
-        )
     return system, "\n\n".join(blocs)
 
 
@@ -1905,13 +1854,12 @@ def _assainir_revue(brut: str) -> Optional[dict]:
 def review_note_stream(
     note_markdown: str,
     langue: str = "fr",
-    documents_block: str = "",
     model: Optional[str] = None,
     provider: Optional[str] = None,
     on_chunk: Optional[Callable[[str], None]] = None,
 ) -> Tuple[Optional[dict], Dict[str, Optional[int]]]:
     """
-    Revue clinique en flux : note + documents, SANS audio.
+    Revue clinique en flux : la note seule, SANS audio ni documents.
 
     Diffuse le JSON brut au fil de l'eau (``on_chunk`` reçoit le texte
     ACCUMULÉ, jamais des deltas) puis renvoie ``(résultat, usage)``. ``None``
@@ -1926,7 +1874,7 @@ def review_note_stream(
         logger.info("Revue clinique ignorée : note vide")
         return None, {}
 
-    system, user = _review_messages(note_markdown, langue, documents_block)
+    system, user = _review_messages(note_markdown, langue)
 
     t0 = time.monotonic()
     parties: List[str] = []
@@ -1977,7 +1925,6 @@ def _verification_messages(
     audio: Optional[Tuple[bytes, str]],
     transcript: Optional[str],
     system_instruction: str,
-    documents_block: str = "",
 ) -> Tuple[str, str, Optional[Tuple[bytes, str]]]:
     """
     Construit la requête d'audit « Validation » : consigne système, message
@@ -2030,24 +1977,6 @@ def _verification_messages(
             balise = "<TRANSCRIPTION_REFERENCE>"
         fermeture = "</" + balise[1:]
         blocs.append(f"{balise}\n{transcript_propre}\n{fermeture}")
-    # Documents fournis : ils ne figurent NI dans l'audio NI dans la
-    # transcription, et sont pourtant légitimes. Sans ce bloc, l'auditeur
-    # signalerait la liste de médicaments du médecin comme une invention —
-    # exactement l'inverse de ce qu'on lui demande.
-    if (documents_block or "").strip():
-        consigne = (
-            "Éléments provenant de documents fournis par le médecin (lus puis "
-            "validés par lui) — ils ne sont ni dans l'audio ni dans la "
-            "transcription : ne les signale JAMAIS comme inventions."
-            if langue_norm != "en" else
-            "Items coming from documents supplied by the physician (read then "
-            "validated by them) — they are neither in the audio nor in the "
-            "transcript: NEVER report them as inventions."
-        )
-        blocs.append(
-            f"{consigne}\n<<<DOCUMENTS_FOURNIS\n{documents_block.strip()}\n"
-            "DOCUMENTS_FOURNIS>>>"
-        )
     user = "\n\n".join(blocs)
     return system, user, audio
 
@@ -2131,7 +2060,6 @@ def verify_note(
     system_instruction: Optional[str] = None,
     model: Optional[str] = None,
     provider: Optional[str] = None,
-    documents_block: str = "",
 ) -> Tuple[Optional[dict], Dict[str, Optional[int]]]:
     """
     « Validation » : audite la note contre la vérité disponible.
@@ -2157,7 +2085,7 @@ def verify_note(
         logger.warning("« Validation » ignoré : aucun modèle de 2e passe pour %s", provider)
         return None, {}
     system, user, audio_reel = _verification_messages(
-        note_markdown, langue, audio, transcript, system_instruction, documents_block
+        note_markdown, langue, audio, transcript, system_instruction
     )
 
     t0 = time.monotonic()
@@ -2193,7 +2121,6 @@ def verify_note_stream(
     model: Optional[str] = None,
     provider: Optional[str] = None,
     on_chunk: Optional[Callable[[str], None]] = None,
-    documents_block: str = "",
 ) -> Tuple[Optional[dict], Dict[str, Optional[int]]]:
     """
     « Validation » en flux : audite la note (audio ou transcription) en
@@ -2217,7 +2144,7 @@ def verify_note_stream(
         logger.warning("« Validation » ignoré : aucun modèle de 2e passe pour %s", provider)
         return None, {}
     system, user, audio_reel = _verification_messages(
-        note_markdown, langue, audio, transcript, system_instruction, documents_block
+        note_markdown, langue, audio, transcript, system_instruction
     )
 
     t0 = time.monotonic()
@@ -2327,9 +2254,9 @@ def _gemini_user_contents(user: str, audio=None, documents=None):
     Message utilisateur Gemini : les pièces jointes d'abord, le texte ensuite.
 
     L'audio vient en tête (il forme avec la consigne système le préfixe mis en
-    cache, voir CHANGELOG 2026-08-27), puis les pages du dossier quand la note
-    les reçoit au lieu du bloc de texte. Sans pièce jointe, la chaîne est
-    rendue telle quelle : le préfixe mis en cache reste identique.
+    cache, voir CHANGELOG 2026-08-27), puis les pages du dossier. Sans pièce
+    jointe, la chaîne est rendue telle quelle : le préfixe mis en cache reste
+    identique.
     """
     from google.genai import types
 
@@ -2973,7 +2900,6 @@ def generate_note_stream(
     confiance: Optional[List[str]] = None,
     med_hints: Optional[List[dict]] = None,
     conf_map: Optional[dict] = None,
-    documents_block: str = "",
     documents: Optional[List[Tuple[bytes, str]]] = None,
 ):
     """
@@ -3011,14 +2937,11 @@ def generate_note_stream(
     )
     # Des documents seuls suffisent : c'est le cas « photos prises pendant la
     # revue du dossier, dictée pas encore faite ». Refuser ici obligerait à
-    # dicter pour rien. Les pages jointes comptent comme source au même titre
-    # que le bloc de texte relu — en mode « Envoyer les pages à la note »,
-    # ``documents_block`` est vide par construction, alors que le modèle
-    # reçoit bel et bien le dossier.
+    # dicter pour rien. Seules les pages jointes comptent comme source : un
+    # document n'est plus lu avant la note.
     if (
         not transcript_clean
         and not audio_only
-        and not (documents_block or "").strip()
         and not documents_to_send
     ):
         raise GenerationError("La transcription est vide : rien à mettre en forme.")
@@ -3056,7 +2979,6 @@ def generate_note_stream(
             langue,
             conf_map=conf_map,
         ),
-        documents_block=documents_block,
         documents_pages=bool(documents_to_send),
     )
     if audio_to_send is not None:
@@ -3616,7 +3538,6 @@ def generate_note(
     audio: Optional[Tuple[bytes, str]] = None,
     confiance: Optional[List[str]] = None,
     med_hints: Optional[List[dict]] = None,
-    documents_block: str = "",
     documents: Optional[List[Tuple[bytes, str]]] = None,
 ) -> dict:
     """
@@ -3650,14 +3571,11 @@ def generate_note(
     )
     # Des documents seuls suffisent : c'est le cas « photos prises pendant la
     # revue du dossier, dictée pas encore faite ». Refuser ici obligerait à
-    # dicter pour rien. Les pages jointes comptent comme source au même titre
-    # que le bloc de texte relu — en mode « Envoyer les pages à la note »,
-    # ``documents_block`` est vide par construction, alors que le modèle
-    # reçoit bel et bien le dossier.
+    # dicter pour rien. Seules les pages jointes comptent comme source : un
+    # document n'est plus lu avant la note.
     if (
         not transcript_clean
         and not audio_only
-        and not (documents_block or "").strip()
         and not documents_to_send
     ):
         raise GenerationError("La transcription est vide : rien à mettre en forme.")
@@ -3697,7 +3615,6 @@ def generate_note(
             transcript if (not audio_only or transcript_guide) else "",
             langue,
         ),
-        documents_block=documents_block,
         documents_pages=bool(documents_to_send),
     )
 

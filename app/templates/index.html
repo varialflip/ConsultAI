@@ -638,7 +638,7 @@
       <!-- Prises en attente d'envoi. Elles vivent en IndexedDB : un
            téléphone qui s'endort ne doit pas emporter six pages de liste de
            médicaments. « Envoyer » assemble le lot en UN document (PDF
-           multipage) et lance la lecture. -->
+           multipage) — aucun modèle n'est appelé à ce moment-là. -->
       <div id="documentsPending" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-2 space-y-2">
         <div class="flex items-center gap-2 text-[11px] text-amber-800">
           <span id="documentsPendingCount">0</span>
@@ -933,11 +933,10 @@
                     prose-h2:border-b prose-h2:border-amber-200 prose-h2:pb-1 prose-h3:text-xs"></div>
       </div>
 
-      <!-- ONGLET DOCUMENTS — revue de ce que le modèle a lu sur les pages
-           photographiées. Un bloc par document reconnu, une ligne par élément :
-           texte éditable + case à cocher. Seuls les éléments cochés entrent
-           dans la note. L'arbitrage est enregistré en base (POST review), pas
-           seulement à l'écran. -->
+      <!-- ONGLET DOCUMENTS — aperçu des pages photographiées. Aucun modèle
+           n'est appelé : chaque page est une vignette tirée du fichier, avec
+           ses dimensions et un signal de basse résolution. C'est le clinicien
+           qui juge la lisibilité ; la note reçoit les pages (mode Gemini). -->
       <div id="documentsView" class="hidden flex flex-col flex-1 min-h-0 overflow-y-auto thin-scroll
                                       p-3 sm:p-4 space-y-3 text-[13px] leading-relaxed text-slate-700">
         <p id="documentsEmpty" class="italic text-slate-400">{{ t('doc.empty') }}</p>

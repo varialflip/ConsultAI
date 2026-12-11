@@ -2,6 +2,58 @@
 
 Changements livrés, entrées datées. À maintenir à chaque version publiée
 
+## 2026-12-11 — Documents : plus de première lecture, un aperçu des pages
+
+*Envoyer un dossier déclenchait un appel Gemini par lot pour « lire » les
+pages — alors qu'en mode pages la note ne s'en servait déjà plus : elle reçoit
+le PDF. Cette lecture n'alimentait que l'onglet Documents (et l'audit), et elle
+coûtait quelques dizaines de secondes à chaque envoi. Elle est retirée ; à la
+place, l'onglet montre les pages et dit ce qu'on peut en savoir sans modèle.*
+
+- **Aucun appel au modèle à l'envoi.** Le client n'appelle plus
+  `/api/documents/{id}/extract` après le téléversement. Le PDF est enregistré,
+  l'onglet s'ouvre, c'est tout. Le seul appel que le dossier provoque encore
+  est la note, qui reçoit les pages — comme avant.
+- **Un aperçu par page, généré localement.** Chaque page est une vignette
+  tirée du JPEG déjà présent dans le PDF (ffmpeg, déjà dans l'image), avec ses
+  dimensions. Un clic l'ouvre en grand. Une page sous 1 600 px de côté long est
+  signalée **basse résolution** ; un PDF sans JPEG affiche **PDF texte** ou
+  **aperçu indisponible** ; une vignette qui ne se décode pas affiche **aperçu
+  impossible**. Le statut est un fait sur le fichier, jamais un verdict de
+  lisibilité : c'est le clinicien qui regarde.
+- **L'onglet ne fait plus de revue.** Les éléments extraits, les cases à
+  cocher, la liste réconciliée, les observations, le type corrigeable et le
+  bouton « Relire » disparaissent avec la lecture. Rien de tout cela n'entrait
+  dans la note en mode pages — le PDF y entrait à la place.
+- **En-têtes administratifs.** La consigne des pages livrée interdit
+  désormais de recopier dans la note le nom du patient, sa date de naissance,
+  son numéro d'assurance maladie, son adresse et son numéro de dossier ; le
+  médecin de famille imprimé en tête reste la seule exception. Le texte reste
+  éditable sous « Documents du dossier ».
+- **Ce qui est supprimé avec la passe.** `app/extraction.py`, les routes
+  `/api/documents/{id}/extract` et `/review`, le `PATCH` du type et du titre,
+  la fusion des listes (`med_merged_json`), les réglages **Bilan : valeurs
+  toujours retenues / à ne jamais retenir** (la liste vit désormais dans la
+  consigne des pages) et le **Modèle de lecture des documents**
+  (`*_model_fast`, `GEMINI_DOCUMENT_MODEL`).
+- **Base de données.** Nouvelle colonne `documents.pages_json` (dimensions et
+  aperçu des pages, calculée à l'envoi). Les colonnes de l'ancienne lecture
+  (`extraction_json`, `extraction_version`, `extracted_at`, `kind`,
+  `med_merged_json`) restent physiquement en place — un retour à l'image
+  précédente doit démarrer — mais leur **contenu dérivé du patient est effacé
+  au démarrage**.
+- **Conséquences assumées.** La revue clinique ne reçoit plus de bloc de
+  documents : elle relit la note seule (elle ne vérifiait pas la fidélité).
+  « Validation », si elle est activée, ne voit pas les documents et peut
+  signaler la liste de médicaments comme une invention — le panneau le dit.
+  En mode texte (« Envoyer les pages à la note » désactivé), les documents
+  n'entrent pas dans la note ; l'écran prévient avant de générer. La note en
+  mode pages est inchangée.
+- **Tests.** Les tests d'assemblage PDF et de consigne des pages restent ; les
+  tests d'extraction, de couverture, de normalisation et de sélection du bilan
+  sont retirés ; `inspect_pages` (dimensions, page basse résolution, PDF texte,
+  PDF image non JPEG) est couvert.
+
 ## 2026-12-07 — Note : les pages vont au modèle jusqu'à 40 Mo, pas 15
 
 *Le réglage « Envoyer les pages à la note » abandonnait les pages au-delà de

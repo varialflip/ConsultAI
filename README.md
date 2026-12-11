@@ -297,7 +297,10 @@ direct** (tranche par tranche) que pour les **enregistrements importés**
 > transcription Parakeet, trop imprécise) et renvoie deux listes : ce qui
 > fut dicté mais manque à la note, ce que la note affirme sans avoir été
 > dicté. Volontairement permissif : seuls les écarts certains sont signalés,
-> les reformulations médicales sont acceptées. Le résultat est diffusé en
+> les reformulations médicales sont acceptées. ⚠ Il ne reçoit **pas** les
+> documents photographiés (ils ne sont plus lus avant la note) : en mode
+> pages, la liste de médicaments peut donc être signalée comme une invention.
+> Le résultat est diffusé en
 > direct (SSE `verification_chunk`, JSON brut re-rendu au fil de l'eau, puis
 > `verification_result`) dans un second onglet du panneau de transcription —
 > roue sur le titre à partir de la FIN de la génération (jamais avant),
@@ -359,15 +362,14 @@ direct** (tranche par tranche) que pour les **enregistrements importés**
 > cognitifs, hypotension orthostatique, dénutrition) et **éléments à
 > considérer** absents de la note (diagnostic différentiel non évoqué, bilan
 > manquant, risque pour l'aidant, autonomie surestimée). Chaque élément est
-> préfixé `[note]` ou `[document]` selon sa provenance et formulé comme une
-> **piste à évaluer**, jamais comme une conclusion.
+> préfixé `[note]` et formulé comme une **piste à évaluer**, jamais comme une
+> conclusion.
 >
-> Cet appel **ne renvoie PAS l'audio** : la note et les documents suffisent à
-> un regard clinique, l'audio ne servant qu'à vérifier la fidélité (c'est le
-> rôle de la Validation). Il coûte donc ~1 400 jetons de prompt et ~21-26 s,
-> contre ~9 500 jetons s'il fallait renvoyer l'audio. Il reçoit en revanche le
-> bloc **documents**, qui porte des informations ne figurant pas dans la note
-> (liste de médicaments photographiée, par exemple).
+> Cet appel **ne renvoie que la note** : ni audio ni documents. L'audio ne
+> sert qu'à vérifier la fidélité (c'est le rôle de la Validation), et les
+> documents ne sont plus lus avant la note — la revue les voit dans la note
+> elle-même. Il coûte donc ~1 400 jetons de prompt et ~21-26 s, contre
+> ~9 500 jetons s'il fallait renvoyer l'audio.
 >
 > Deux approches ont été mesurées puis écartées : dans l'appel de
 > **génération**, la revue hérite de la posture « n'invente rien » de la mise
@@ -572,7 +574,7 @@ cinq onglets :
 | Onglet | Contenu |
 |---|---|
 | Dictée | Service de reconnaissance vocale (sous-onglet par service : clé, modèle, langue), retrait des longues pauses, temps réel de la dictée (mode, VAD) |
-| Note | Modèle de langage (sous-onglet par fournisseur : clé, modèle, rapide, température, audio, raisonnement), consigne générale fr/en, consigne des documents fr/en, affichage du raisonnement |
+| Note | Modèle de langage (sous-onglet par fournisseur : clé, modèle, température, audio, raisonnement), consigne générale fr/en, consigne des documents fr/en, affichage du raisonnement |
 | Comptes et accès | Inscription automatique, attributs du nom affiché et de l'avatar, comptes et groupes |
 | Données et sauvegarde | Purge des dossiers après délai, rotation des sauvegardes, export/import et restauration (§ 9) |
 | Statistiques | Usage et coûts par fournisseur |
@@ -1583,10 +1585,23 @@ La revue du dossier précède la consultation : plutôt que de retaper une liste
 de médicaments ou de dicter un bilan, on **photographie la page**. La caméra
 est dans la barre d'outils, à gauche du micro.
 
-**Le flux.** Photographier → « Envoyer » → le modèle lit → on relit à l'écran
-(une case par **ligne réconciliée** pour les médicaments, texte éditable + case
-par élément pour l'historique, le laboratoire et l'imagerie) → on dicte → on
-génère la note.
+**Le flux.** Photographier → « Envoyer » → l'onglet Documents montre chaque
+page en vignette → on dicte → « Mettre en forme ». « Envoyer » n'appelle
+**aucun modèle** : le PDF est enregistré tel quel, et l'aperçu se calcule
+localement. La note reçoit les pages (réglage « Envoyer les pages à la note »,
+Gemini) : il n'y a plus de lecture préalable du dossier.
+
+**L'onglet Documents ne lit rien.** Chaque document affiche son titre (le nom
+du PDF importé, sinon « Photo »), son nombre de pages et l'heure de l'envoi.
+Chaque page est une **vignette** tirée du JPEG déjà présent dans le PDF, avec
+ses dimensions ; un clic l'ouvre en grand. Une page sous 1 600 px de côté long
+est signalée **basse résolution** ; un PDF sans JPEG (texte vectoriel, PNG
+encapsulé) affiche **PDF texte** ou **aperçu indisponible**, et son clic ouvre
+le PDF. Une vignette qui ne se décode pas affiche **aperçu impossible**. Rien
+n'est envoyé à un modèle, aucun fichier dérivé n'est conservé : ffmpeg (déjà
+dans l'image) fabrique la vignette, et le navigateur la garde quelques minutes.
+C'est le clinicien qui juge la lisibilité — le statut est un fait sur le
+fichier, pas un verdict.
 
 **Ce que la note en fait.** Un document du dossier remplit sa rubrique —
 médicaments, antécédents, résultats, imagerie — et **jamais l'Impression ni le
@@ -1600,22 +1615,20 @@ et une ligne qui n'est plus couverte s'écrit en une phrase « Non renouvelés :
 … (date) » après la liste. L'en-tête du DSQ donne le **médecin de famille et son
 numéro de pratique** ; une clinique GAP imprimée en plus reste une clinique et
 n'évince jamais le médecin nommé — **aucun médecin nommé**, elle remplit le champ
-faute de mieux, mention « (GAP) » comprise, et le bloc le dit pour que la note ne
-la présente pas comme un médecin.
+faute de mieux, mention « (GAP) » comprise, et la consigne le dit pour que la
+note ne la présente pas comme un médecin.
 
 **Le bilan : une liste, un jugement, pas de synthèse.** Sous
 **Investigation / Laboratoires**, la note écrit une ligne par analyte **et par
-date** (deux colonnes datées = deux faits) pour les analyses que le médecin
-retient toujours — la même liste que le réglage **Bilan : valeurs toujours
-retenues** (`labs_always_include`) — et pour les autres valeurs seulement si
-l'écart à la référence pèse cliniquement (une bilirubine à 90, oui ; un TIBC à la
-limite, non). Le **drapeau** du laboratoire ne verse plus rien à lui seul : il
-dit qu'une valeur sort des références, pas qu'elle mérite une ligne. Une valeur
-non citée est **simplement absente** : jamais « reste du bilan sans
-particularité », jamais « bilan normal » — une affirmation sur ce qu'on n'a pas
-relevé est une donnée fabriquée. En mode revue, tout reste affiché et la case
-décide ; `labs_always_exclude` garde le dernier mot sur un analyte que le modèle
-aurait jugé citable.
+date** (deux colonnes datées = deux faits) pour les analyses de la liste fermée
+de la consigne des pages — GB, Hb, VGM, plaquettes, Na, K, créatinine, PO4, Mg,
+Ca, albumine, TSH, B12, syphilis, VIH, HbA1c, urine, cultures — et pour les
+autres valeurs seulement si l'écart à la référence pèse cliniquement (une
+bilirubine à 90, oui ; un TIBC à la limite, non). Le **drapeau** du laboratoire
+n'est pas un ordre de recopie : il dit qu'une valeur sort des références, pas
+qu'elle mérite une ligne. Une valeur non citée est **simplement absente** :
+jamais « reste du bilan sans particularité », jamais « bilan normal » — une
+affirmation sur ce qu'on n'a pas relevé est une donnée fabriquée.
 
 **La consigne des pages se règle dans le panneau — pas le statut.** Le texte
 envoyé avec les pages dit **ce qui se relève et dans quelle rubrique** (médecin
@@ -1625,10 +1638,7 @@ par langue, éditable sous **Documents du dossier** (`documents_prompt_fr` /
 retombe sur le texte livré ; la langue du gabarit décide de la version employée.
 Le **statut** d'un document — jamais l'Impression ni le Plan, un diagnostic lu
 est un problème connu et daté, l'HMA reste la rencontre du jour — n'est pas
-réglable : il vit dans le paragraphe de cadrage de `app/llm.py`, et il vaut dans
-les **deux** modes. Le mode sans pages (« Envoyer les pages à la note »
-désactivé) envoie un bloc de texte déjà relu et garde sa propre introduction,
-plus courte : les deux modes ne transportent pas le même contenu.
+réglable : il vit dans le paragraphe de cadrage de `app/llm.py`.
 
 **Plusieurs pages, sans rouvrir la caméra.** Le bouton caméra ouvre un
 **aperçu intégré** (`getUserMedia`) : un seul flux, autant de prises qu'on veut,
@@ -1683,73 +1693,6 @@ image trop grande pour `createImageBitmap`) est convertie par un repli
 `<img>` — sans lui, l'original partait tel quel et deux clichés d'un téléphone
 de 48 Mpx faisaient échouer tout le lot.
 
-**Le modèle segmente, le code vérifie.** C'est le modèle qui décide combien de
-documents distincts contiennent les pages, leur type (médicaments, antécédents,
-laboratoire, imagerie, autre) et les pages de chacun. En revanche la
-**couverture** est vérifiée en dur : chaque page envoyée doit être rendue, lue
-ou déclarée illisible. Une page manquante fait échouer l'extraction avec un
-message — une page oubliée en silence serait une ligne de moins dans une liste
-de médicaments. Une page **déclarée illisible** n'échoue pas, mais elle est
-nommée : « Pages illisibles : 5, 6, 8 — reprenez-les », et page par page
-« Page 5 — illisible » avec la raison du modèle. Sans cela, une page floue
-ressemblait à une page sans contenu. Une page **lue** qui ne produit aucun
-élément (continuation, doublons, page de garde) est affichée avec son type et
-« (0) » — le modèle doit en donner la note — et non comme une photo ratée ;
-l'alerte ambre reste réservée aux pages illisibles ou non rendues.
-
-**Documents seuls.** Les éléments cochés dans l'onglet Documents suffisent à
-« Mettre en forme » : la note peut être générée avant la dictée, à partir des
-documents seuls. Le modèle ne produit alors que les rubriques qu'ils
-remplissent réellement et n'invente ni motif, ni histoire, ni examen, ni plan.
-
-**Ce que le modèle n'a pas le droit de faire.** Il transcrit, il ne conclut
-pas : « 0 renouvellement » n'est pas « cessé », une date de dernière
-distribution n'est pas une date d'arrêt. Le statut n'est repris que s'il est
-**imprimé** sur la page. Les en-têtes administratifs (nom, NAS, adresse,
-numéro de dossier) ne sont pas extraits ; un bloc que le modèle n'a pas su
-classer arrive **décoché**. Les **observations** (recoupements entre documents)
-ne sont produites que si un recoupement change la lecture d'un fait — le plus
-souvent, aucune.
-
-**Le préfixe du distributeur.** `APO-RAMIPRIL`, `TEVA-METFORMINE`,
-`SANDOZ-ATORVASTATINE` : la ligne réconciliée porte la **molécule**
-(« Ramipril 5 mg PO DIE ») ; la ligne imprimée, préfixe compris, reste le
-texte verbatim de l'item — seule provenance conservée depuis que les champs
-structurés ont quitté les médicaments.
-
-**Le prescripteur de l'en-tête.** La liste imprimée porte en tête le médecin
-ou la clinique (« Groupe méd. : DAIGNEAULT, Gabrielle (04965, M.D.) »). C'est
-la **seule exception** à la règle des en-têtes administratifs : le nom et le
-numéro de permis entrent dans `prescriber` et sont transmis à la note pour le
-champ « Médecin de famille » — le nom du patient, lui, reste interdit. Une
-clinique s'écrit avec la mention « (GAP) ».
-
-**Liste réconciliée, dans le même appel.** La lecture rend aussi `med_list` :
-une ligne par médicament, conditionnements de la même molécule fondus, dose
-administrée (fourchettes et maximums compris), ordre du gabarit, cours terminé
-replacé en fin de liste. Chaque ligne cite les `id` des items dont elle est
-issue : décocher ces items dans l'onglet la retire de la note. Le texte
-verbatim reste la provenance ; **aucun champ structuré n'est demandé pour les
-médicaments** (les mesurer coûtait ~5 500 caractères de sortie sans que rien ne
-les lise). La note reçoit ces lignes **sans libellé de catégorie** — le
-regroupement appartient au gabarit. Mesuré : ~10 s pour deux pages, ~14 s pour
-quatre.
-
-**Rien ne repart en image à la génération — par défaut.** Les éléments cochés
-entrent dans la note en texte, avec une consigne qui les exempte de la règle
-« aucune invention » (ils ne figurent pas dans la dictée) — et un garde-fou
-quand aucune dictée n'accompagne les documents. L'audit « Validation » reçoit
-le même bloc, sinon il signalerait la liste du médecin comme une invention.
-
-**Réglage « Envoyer les pages à la note »** (Gemini seulement, panneau → Note).
-Au lieu du bloc de texte, les documents du dossier sont joints tels quels : le
-modèle voit la mise en page — deux ordonnances du même médicament, colonne
-« Dernière délivrance » — et rien n'est coché. Dans ce mode, **un document joint
-suffit à générer** : « Mettre en forme » s'active sur la seule présence du
-dossier, et le garde-fou serveur (ni dictée, ni audio, ni document) ne
-s'applique plus. L'arbitrage se fait à la relecture de la note, et chaque
-régénération renvoie les pages (~250 jetons par page).
-
 **Le plafond est une taille, pas un nombre de pages.** Mesuré sur l'instance
 (2026-12-07) : 235 pages / 48,8 Mo passent, 24 pages / 51,2 Mo sont refusées
 en `400 INVALID_ARGUMENT` — le plafond réel du fournisseur est 50 Mio pour la
@@ -1768,139 +1711,67 @@ de 15 pages / 19,4 Mo : 7,1 Mo en 3,2 s au premier palier (échelle 0,8), 3,2 Mo
 au dernier, et le modèle lit toujours les 15 pages. Les fichiers d'origine ne
 sont pas touchés : la réduction est calculée pour l'envoi. Un PDF sans JPEG
 (texte vectoriel) n'a rien à ré-encoder ; si le total reste trop lourd, la
-génération est **refusée** (413, avec le poids exact) — elle ne bascule jamais
-en silence sur le bloc de texte, qui ne serait pas la même note (mise en page,
-doublons d'ordonnances, colonne « Dernière délivrance »).
+génération est **refusée** (413, avec le poids exact) — elle ne fabrique jamais
+une note sur une partie du dossier.
 
-Le mode n'est effectif que si le fournisseur actif sait lire un PDF — avec un
-autre fournisseur, les pages ne partent pas et le bloc de texte relu reste la
-source.
+Le mode n'est effectif que si le fournisseur actif sait lire un PDF — Gemini.
+Avec un autre fournisseur, les pages ne partent pas : l'onglet reste un
+aperçu, et la note ne contient pas le dossier.
 
-**Une ligne non délivrée n'est pas un médicament courant.** Le DSQ imprime,
-pour chaque ligne, la **dernière délivrance**, le **délai**, la **quantité** et
-un **statut** ; sa propre note de bas de page dit que la colonne du délai sert
-à repérer les médicaments « qui pourraient ne plus être pris par l'usager ». La
-lecture recopie la date (`last_fill`), le statut (`status`), la quantité
-(`qty`) et les unités prises par jour (`units_per_day`) ; **le code** calcule
-la couverture (quantité ÷ unités par jour) et l'écart contre la date du
-document. Une ligne dont la couverture ne peut pas atteindre l'écart — deux
-fois la couverture, plus un mois de marge — sort de la liste courante : la note
-l'écrit en une phrase juste après la liste, avec sa date — « Non renouvelés :
-cyclobenzaprine (2025-10-02), dimenhydrinate (2025-12-17) ». C'est ce qui
-attrape la sertraline (11 comprimés à 1 par jour, délivrée il y a 166 jours) et
-laisse passer le furosémide (7 comprimés, 7 jours). Une ligne « En att » sans
-délivrance récente part dans une phrase distincte, « En attente de
-délivrance » ; un cours terminé garde sa mention et sa place en fin de liste.
-La date est un fait, pas une conclusion : « cessé » ne s'écrit jamais à sa
-place. Dans l'onglet, la ligne porte son délai en ambre.
-
-**Une ordonnance remplacée ne s'additionne pas.** Deux lignes de la même
-molécule sont tranchées par la date de dernière délivrance : la plus récente
-remplace l'autre, jamais ne s'y ajoute. Le DSQ du 2026-11-09 portait un
-furosémide 20 mg délivré le 09/11 et un « ½ comprimé en plus du 20 mg » délivré
-le 2025-11-30 : la dose du jour est 20 mg, pas 30. Quand le modèle transforme
-la vieille ligne en « terminé le » que le document n'imprime pas, le code la
-retire — même molécule, ligne marquée terminée, délivrance plus ancienne.
-
-**Deux listes : fusionnées à l'import.** Quand un second document porte une
-liste de médicaments (le DSQ et la liste du séjour en cours), une passe de
-fusion choisit la liste **la plus récente** — la date du document tranche, pas
-son titre — et écrit les écarts en prose (ajouté, cessé, dose changée). Le
-résultat est stocké sur la consultation (`med_merged_json`) et recalculé à
-chaque lecture ou suppression de document ; la note ne reçoit qu'une liste,
-suivie des divergences. Sous deux listes, rien n'est fusionné.
-
-**Ce que le document EST.** Chaque document reçoit un `role` (DSQ, séjour en
-cours, ordonnance active, profil pharmacologique, consultation, résumé de
-sortie, bilan, imagerie) et sa `date`. Seuls les rôles qui font foi sur les
-médicaments produisent une liste : une consultation ou un résumé de sortie
-n'en donne aucune, et ses médicaments restent des items décochés — ce ne sont
-pas des sources de vérité. Dans une consultation ou un résumé de sortie, les
-diagnostics de l'impression deviennent des antécédents.
-
-**Le médecin de famille, une seule fois.** La fusion résout un seul médecin de
-famille pour la consultation : un médecin nommé l'emporte sur une clinique
-« (GAP) », un champ « MDF : » explicite l'emporte sur l'en-tête du DSQ, et à
-rang égal le document le plus récent tranche. Le DSQ reste la réponse usuelle,
-mais un médecin privé nommé dans une vieille consultation n'est plus effacé
-par un DSQ qui n'imprime qu'une clinique.
-
-**… et lu sur la page, pas dans la lecture.** En mode « Envoyer les pages à la
-note », le médecin de famille est lu sur l'**en-tête imprimé** de la page : la
-consigne le demande, sans transporter aucune valeur. La note ne dépend donc pas
-de la passe de lecture des documents — celle-ci peut n'avoir jamais tourné,
-avoir échoué ou avoir laissé l'en-tête de côté, et le champ du gabarit restait
-vide. La consigne ne nomme aucun libellé d'exemple (un exemple est une donnée
-que le modèle peut recopier) : elle désigne le champ par sa fonction et laisse
-le gabarit en porter le nom. Quand la dictée nomme explicitement un autre
-médecin de famille, la dictée l'emporte — un seul nom. En mode texte (pages non
-envoyées), le médecin connu de la lecture accompagne le bloc de documents :
-là, ce bloc est la lecture elle-même.
-
-**Le statut des documents se règle dans la consigne système, une fois.**
-Lorsqu'elle est écrite pour une dictée seule, la règle de la dernière passe —
-« un élément qui ne figure pas dans la dictée est retiré » — fait de chaque
-fait venu des pages une invention à retirer, et le message utilisateur devait
-le démentir à chaque bloc. Quand des pages accompagnent la requête, la
-consigne système porte donc un dernier paragraphe qui délimite son champ : les
-documents du dossier sont des sources, et la règle s'entend de la dictée **et**
-des documents. C'est ce qui a permis de ramener le bloc des pages de 3 090 à
-2 016 caractères (message utilisateur : 8 905 → 7 831). La règle de dose y est
-énoncée une fois : la dose écrite est celle **prise** à chaque administration —
-la fraction ou le nombre pris multiplie la force du comprimé, les unités prises
-ensemble s'additionnent, et la posologie imprimée fait foi sur la dose comme sur
-la voie.
+**Documents seuls.** Les pages jointes suffisent à « Mettre en forme » : la
+note peut être générée avant la dictée, à partir du dossier seul. Le modèle ne
+produit alors que les rubriques qu'elles remplissent réellement et n'invente
+ni motif, ni histoire, ni examen, ni plan.
 
 **Rétention.** Les documents s'effacent avec le brouillon — suppression
 manuelle et purge de rétention, fichiers compris ; un nettoyage des fichiers
 sans ligne correspondante tourne à chaque purge. `DOCUMENTS_DIR` (défaut
 `/data/documents`, à laisser sous `/data`) et `MAX_DOCUMENT_MB` (défaut 25).
 
-**Lignes de médicaments : écrites par le modèle, non retouchées.** Un scan de
-liste n'est pas recopié : le modèle rend la ligne finale, dans la convention de
-la note — `PEG 3350 17g po die`, `Acétaminophène 650mg po q6h prn`,
-`Trazodone 25-50mg po hs` — et elle s'affiche **telle quelle**, éditable. La
-dose est celle ADMINISTRÉE par prise (« 2 comprimés de 325 mg » → 650mg,
-« 1/2 à 1 comprimé de 50 mg » → 25-50mg), pas la force du comprimé. La ligne
-imprimée reste accessible en infobulle (`fields.as_printed`).
+**Ce que le modèle n'a pas le droit de faire.** Il transcrit, il ne conclut
+pas : « 0 renouvellement » n'est pas « cessé », une date de dernière
+distribution n'est pas une date d'arrêt. Le statut n'est repris que s'il est
+**imprimé** sur la page. Les en-têtes administratifs (nom, NAS, adresse,
+numéro de dossier) ne sont pas recopiés dans la note.
 
-L'application **ne vérifie ni ne réécrit** ces lignes : une couche de contrôle
-(moule, table de fréquences, composition de repli, arithmétique) a existé puis
-a été retirée — elle a remplacé une ligne juste par une ligne fausse en
-refusant un intervalle (`25-50mg`). Le texte reste éditable et **le médecin est
-le validateur**. Seule information conservée : les pages que le modèle n'a pas
-rendues sont signalées dans l'en-tête du document.
+**Le prescripteur de l'en-tête.** La liste imprimée porte en tête le médecin
+ou la clinique (« Groupe méd. : DAIGNEAULT, Gabrielle (04965, M.D.) »). C'est
+la **seule exception** à la règle des en-têtes administratifs : la consigne
+des pages livrée demande le nom et le numéro de permis pour le champ « Médecin
+de famille » — le nom du patient, lui, reste interdit. Une clinique s'écrit
+avec la mention « (GAP) ».
 
-**Tout n'entre pas.** Une note de consultation ne recopie pas un panneau de
-trente analytes. Chaque valeur de bilan reçoit une `pertinence` du modèle
-(`pertinent`, `anormal`, `routine`) et seule la partie pertinente est cochée
-d'avance. Deux réglages du panneau disent vos habitudes de lecture, une fois
-pour toutes : **« Bilan : valeurs toujours retenues »** (par défaut GB, Hb,
-VGM, plaquettes, sodium, potassium, créatinine, calcium, albumine, TSH, B12,
-syphilis, VIH) et **« valeurs à ne jamais retenir »**. Elles passent avant le
-jugement du modèle ; un drapeau imprimé par le laboratoire (H, L, ↓…) force
-l'inclusion dans tous les cas. Rien n'est perdu : ce qui est décoché reste
-affiché et se coche d'un clic, avec « Tout cocher » par document et un
-compteur « N/M dans la note ». Pour l'imagerie, la **conclusion** entre et le
-corps du rapport accompagne décoché.
+**Le médecin de famille, une seule fois.** Un médecin nommé l'emporte sur une
+clinique « (GAP) », un champ « MDF : » explicite l'emporte sur l'en-tête du
+DSQ, et quand la dictée nomme explicitement un autre médecin, la dictée
+l'emporte — un seul nom. La note lit ce nom sur l'**en-tête imprimé** de la
+page : elle ne dépend d'aucune lecture préalable. La consigne ne nomme aucun
+libellé d'exemple (un exemple est une donnée que le modèle peut recopier) :
+elle désigne le champ par sa fonction et laisse le gabarit en porter le nom.
 
-**Vitesse et justesse.** La lecture emploie le **modèle de lecture** du panneau
-(« Modèle de lecture des documents », `gemini_model_fast`, vide =
-`gemini-2.5-pro`) : ~16 s pour une liste d'une page, ~24 s pour un dossier de
-trois à quatre pages. Le modèle principal rédige toujours la note. Lire n'est
-pas transcrire : fondre les conditionnements, calculer la dose administrée et
-comparer les dates de « Dernière délivrance » demandent du jugement. Mesuré sur
-des DSQ réels, 2.5-pro applique le remplacement (un seul AAS, un seul
-citalopram) et lit « ½ comprimé 2 fois par jour » comme 12,5 mg, là où
-2.5-flash conserve les doublons et double la dose. Le document est enregistré
-avant d'être lu : l'onglet s'ouvre tout de suite et le toast « Lecture des
-documents en cours… » suit l'appel.
+**Le statut des documents se règle dans la consigne système, une fois.**
+Lorsqu'elle est écrite pour une dictée seule, la règle de la dernière passe —
+« un élément qui ne figure pas dans la dictée est retiré » — fait de chaque
+fait venu des pages une invention à retirer. Quand des pages accompagnent la
+requête, la consigne système porte donc un dernier paragraphe qui délimite son
+champ : les documents du dossier sont des sources, et la règle s'entend de la
+dictée **et** des pages. La consigne des pages reste tenue sous 3 400
+caractères par un test. La règle de dose y est énoncée une fois : la dose
+écrite est celle **prise** à chaque administration — la fraction ou le nombre
+pris multiplie la force du comprimé, les unités prises ensemble s'additionnent,
+et la posologie imprimée fait foi sur la dose comme sur la voie.
 
-**Limites assumées.** Le fournisseur de modèle doit savoir lire un document :
-Gemini (Vertex) oui ; les autres sont refusés avec un message explicite plutôt
-que silencieusement ignorés. L'écriture manuscrite est hors périmètre — la
-reconnaître serait une devinette déguisée en transcription, et le mode d'échec
-est le mauvais médicament.
+**Vitesse et coût.** L'envoi d'un dossier est instantané (hors téléversement) :
+aucune lecture préalable, aucune facture. La note paie les pages à chaque
+génération (~250 jetons par page) ; c'est le seul appel que le dossier
+provoque. La consigne des pages et le modèle principal rédigent la note — il
+n'y a plus de « modèle de lecture » séparé.
+
+**Limites assumées.** Le fournisseur de modèle doit savoir lire un PDF :
+Gemini (Vertex) oui ; avec un autre fournisseur, les pages ne partent pas et
+la note ne contient pas le dossier. L'écriture manuscrite est hors périmètre —
+la reconnaître serait une devinette déguisée en transcription, et le mode
+d'échec est le mauvais médicament.
 
 ## 8. Mise à jour
 
@@ -2198,6 +2069,7 @@ app/
 ├── stt.py                transcodage, découpage, services vocaux
 ├── llm.py                consignes et appel du modèle (audio direct possible)
 ├── recordings.py         audio attaché aux brouillons
+├── documents.py          documents photographiés (assemblage, aperçus)
 ├── backup.py             sauvegardes sanitisées et rotation
 ├── pricing.py            tarifs des fournisseurs
 ├── usage.py              statistiques et coûts

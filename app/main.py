@@ -79,7 +79,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 from app import __version__
 
-from app import audio_cache, backup, changelog, dictation, documents as documents_service, extraction, geriatric_terms, i18n, live, llm, med_grounding, oidc, preferences, recordings, runtime_config, scheduler, stt, usage
+from app import audio_cache, backup, changelog, dictation, documents as documents_service, geriatric_terms, i18n, live, llm, med_grounding, oidc, preferences, recordings, runtime_config, scheduler, stt, usage
 from app import users as users_service
 from app.auth import (
     AuthMiddleware,
@@ -1605,16 +1605,10 @@ async def api_models(request: Request, provider: Optional[str] = None):
     # celui actif : consulter l'onglet d'un service non activé ne doit pas
     # comparer son modèle configuré à la liste d'un autre.
     configured = llm.active_model(target)
-    # Le modèle rapide est renvoyé lui aussi : c'en est un second, réglable
-    # séparément, et « Modèles disponibles » ne renseignait que le principal —
-    # on ne pouvait donc pas vérifier qu'il existait sans lancer une génération.
-    rapide = llm.raw_fast_model(target)
     return {
         "provider": target,
         "configured": configured,
         "configured_available": configured in models,
-        "fast_model": rapide,
-        "fast_model_available": (not rapide) or rapide in models,
         "models": models,
     }
 
@@ -2832,7 +2826,6 @@ def _generate_and_publish(
     med_hints: Optional[List[dict]] = None,
     n_transcript: Optional[str] = None,
     conf_map: Optional[dict] = None,
-    documents_block: str = "",
     documents: Optional[List[Tuple[bytes, str]]] = None,
 ) -> dict:
     """
@@ -2910,7 +2903,6 @@ def _generate_and_publish(
         confiance=confiance_mots,
         med_hints=med_hints,
         conf_map=conf_map,
-        documents_block=documents_block,
         documents=documents,
     )
 
@@ -3046,11 +3038,10 @@ async def _run_second_pass(
                 "text": texte,
             })
 
-        # Les documents du brouillon doivent parvenir à l'auditeur : sans eux,
-        # la liste de médicaments du médecin serait signalée comme une
-        # invention (elle n'est ni dans l'audio ni dans la transcription).
-        with SessionLocal() as doc_db:
-            documents_block = _documents_context(doc_db, consultation_id, langue)
+        # L'auditeur ne reçoit plus de bloc de documents : ceux-ci ne sont plus
+        # lus. En mode pages, la note peut donc porter des faits du dossier que
+        # l'audit ne connaît pas — le panneau le dit (« Validation » ne voit
+        # pas les documents).
         resultat, usage_passe = llm.verify_note_stream(
             note_markdown,
             langue=langue,
@@ -3060,7 +3051,6 @@ async def _run_second_pass(
             model=model_name,
             provider=provider,
             on_chunk=_publier_chunk,
-            documents_block=documents_block,
         )
         if resultat is None:
             return None, usage_passe
@@ -3159,12 +3149,9 @@ async def _run_clinical_review(
                 "text": texte,
             })
 
-        with SessionLocal() as doc_db:
-            documents_block = _documents_context(doc_db, consultation_id, langue)
         resultat, usage_revue = llm.review_note_stream(
             note_markdown,
             langue=langue,
-            documents_block=documents_block,
             model=model_name,
             provider=provider,
             on_chunk=_publier_chunk,
@@ -3512,13 +3499,11 @@ async def api_generate(
             med_hints = []
             logger.exception("Hints méds indisponibles — génération sans candidats")
 
-    # Réglage « Envoyer les pages à la note » : le PDF part tel quel, et le
-    # bloc de texte n'est plus construit — ni liste relue, ni écarts : ce que
-    # la page imprime fait foi, et le médecin relit la note. La consigne des
-    # pages demande d'y lire l'en-tête imprimé (médecin de famille) : la note
-    # ne dépend donc pas de la lecture des documents. Réservé à Gemini, seul
-    # fournisseur qui lit un PDF.
-    documents_block = _documents_context(db, payload.consultation_id, template_row.language)
+    # Réglage « Envoyer les pages à la note » : le PDF part tel quel — c'est la
+    # SEULE façon dont un document entre dans la note, aucun modèle ne l'a lu
+    # avant. La consigne des pages demande d'y lire l'en-tête imprimé (médecin
+    # de famille) : la note ne dépend d'aucune lecture préalable. Réservé à
+    # Gemini, seul fournisseur qui lit un PDF.
     documents_pieces: List[Tuple[bytes, str]] = []
     if _note_pages_on():
         # La limite du fournisseur porte sur la requête entière : l'audio
@@ -3530,17 +3515,16 @@ async def api_generate(
             db, payload.consultation_id, MAX_PAGES_INLINE - audio_octets
         )
         if documents_pieces:
-            documents_block = ""
             logger.info(
-                "Note : %d page(s) jointe(s) au lieu du bloc de texte (%d octets)",
+                "Note : %d page(s) jointe(s) (%d octets)",
                 len(documents_pieces), sum(len(d) for d, _ in documents_pieces),
             )
         else:
             # Les pages ont déjà été ré-encodées plus petites
             # (documents.shrink_to_fit). Si même là ça ne tient pas, on refuse :
-            # pas de repli sur le texte relu — ce ne serait pas la même note
-            # (mise en page, doublons d'ordonnances, colonne « dernière
-            # délivrance » perdus) et rien à l'écran ne le dirait.
+            # une note sans les pages ne serait pas la même note (mise en page,
+            # doublons d'ordonnances, colonne « dernière délivrance » perdus)
+            # et rien à l'écran ne le dirait.
             dossier = (
                 documents_service.for_consultation(db, payload.consultation_id)
                 if payload.consultation_id else []
@@ -3579,17 +3563,16 @@ async def api_generate(
     # Consigne système partagée entre la mise en forme et l'audit « Validation »
     # (la MÊME chaîne, pour que [consigne système + audio] soit un préfixe
     # commun réutilisé par le cache implicite de Gemini — voir CHANGELOG
-    # 2026-08-27). Quand des documents accompagnent la requête, elle porte un
+    # 2026-08-27). Quand des pages accompagnent la requête, elle porte un
     # dernier paragraphe qui délimite la règle « ce qui ne figure pas dans la
     # dictée est retiré » et fixe le statut de ce qu'on y lit (jamais
     # l'Impression ni le Plan, un diagnostic lu est un problème connu, l'HMA
-    # reste la rencontre du jour). Le cadrage suit les deux modes : les pages
-    # jointes ET le bloc de texte relu.
+    # reste la rencontre du jour). Les documents n'entrent que par les pages.
     system_prompt = llm.build_system_prompt(
         template_row.system_instructions,
         runtime_config.general_prompt(langue),
         langue,
-        documents=bool(documents_pieces or (documents_block or "").strip()),
+        documents=bool(documents_pieces),
     )
 
     try:
@@ -3607,7 +3590,6 @@ async def api_generate(
             med_hints,
             n_transcript,
             conf_map,
-            documents_block,
             documents_pieces,
         )
     except GenerationError as exc:
@@ -4167,13 +4149,12 @@ def list_recordings(consultation_id: int, request: Request, db: Session = Depend
 # ===========================================================================
 #
 # Le document est l'unité, pas la page : les photos d'un même envoi sont
-# assemblées en UN PDF multipage (voir app/documents.py), puis le modèle
-# segmente ce PDF lui-même et rend un état de couverture vérifié en code
-# (voir app/extraction.py). L'onglet Documents n'est qu'une revue de ce que
-# le modèle a lu : texte éditable, case à cocher par élément.
+# assemblées en UN PDF multipage (voir app/documents.py), puis ce PDF part
+# TEL QUEL à la note quand « Envoyer les pages à la note » est actif.
 #
-# Rien de tout cela n'entre dans la requête de génération sous forme d'image :
-# les éléments cochés y arrivent en TEXTE (voir api_generate).
+# L'onglet Documents n'appelle AUCUN modèle : il montre chaque page en
+# vignette, avec ce que le serveur sait du fichier (dimensions, aperçu
+# possible, basse résolution). La lisibilité se juge à l'œil, sur la page.
 
 
 def _owned_document(db: Session, document_id: int, user: Principal) -> Document:
@@ -4188,201 +4169,38 @@ def _pdf_pages(data: bytes) -> int:
     return max(1, len(re.findall(rb"/Type\s*/Page[^s]", data)))
 
 
-def _stored_extraction(document: Document) -> dict:
-    """Réponse du modèle + état de revue, ou dictionnaire vide."""
-    if not (document.extraction_json or "").strip():
+def _pages_meta(db: Session, document: Document) -> dict:
+    """
+    L'aperçu des pages, calculé une fois puis conservé sur le document.
+
+    Le calcul est purement local (en-têtes SOF des JPEG) ; il ne dit pas si la
+    page est lisible, seulement si une vignette existe et quelle taille elle a.
+    Les documents créés avant cette colonne sont calculés à la première
+    lecture, puis mémorisés.
+    """
+    if (document.pages_json or "").strip():
+        try:
+            return json.loads(document.pages_json) or {}
+        except ValueError:
+            logger.warning("Document %s : pages_json illisible", document.id)
+    path = documents_service.absolute_path(document)
+    if not os.path.isfile(path):
         return {}
     try:
-        return json.loads(document.extraction_json)
-    except ValueError:
-        logger.warning("Document %s : extraction_json illisible", document.id)
+        with open(path, "rb") as fichier:
+            data = fichier.read()
+    except OSError:
         return {}
-
-
-def _document_payload(document: Document) -> dict:
-    payload = document.to_dict()
-    extraction_stockee = _stored_extraction(document)
-    # Délai depuis la dernière délivrance : calculé à la lecture, pour que
-    # l'onglet et la note répondent de la même règle.
-    _marquer_delais(extraction_stockee)
-    payload["extraction"] = extraction_stockee
-    return payload
-
-
-#: Au-delà de ce délai depuis la dernière délivrance, une ligne ne s'écrit plus
-#: dans la liste courante de la note : elle part dans la phrase « Non
-#: renouvelés ». Mesuré sur un DSQ réel (imprimé le 2026-11-12) : 406, 330 et
-#: 211 jours pour trois lignes, 1 jour pour toutes les autres.
-MED_DELAI_NON_RENOUVELE = 180
-
-#: Avec le statut « En att », une date de délivrance plus vieille que ce délai
-#: est l'ordonnance d'origine que le modèle a recopiée, pas une délivrance :
-#: on renouvelle avant d'être à sec. Mesuré sur le DSQ du 2026-11-12 : les
-#: lignes « En att » portaient la date d'ordonnance (11/11 pour D3 et B12,
-#: 23/06 pour le polyéthylène glycol), alors que la délivrance réelle — quand
-#: elle existait — datait du 05/11.
-MED_DELAI_EN_ATTENTE = 90
-
-
-def _marquer_delais(extraction_stockee: dict) -> None:
-    """
-    Ajoute ``delay_days``, ``pending`` et ``stale`` à chaque ligne.
-
-    Trois états, et un seul fait les sépare : la date de dernière délivrance.
-
-    - délivrée : ``delay_days`` calculé contre la date du document, ``stale``
-      au-delà du seuil ;
-    - **« En att » sans date de délivrance** : ``pending`` — le renouvellement
-      est demandé, la ligne n'a jamais été délivrée. Ce n'est pas un arrêt ;
-    - un statut imprimé (« Cessé », « Refusé ») sans délivrance : ``stale``.
-
-    Un statut ne pèse JAMAIS contre une délivrance récente : le DSQ du
-    2026-11-12 portait « En att » sur vitamine D3 et B12 pour un
-    renouvellement daté du 11/11, alors que la délivrance du 11/05 figurait à
-    la ligne précédente — et les deux se sont retrouvées « non renouvelées ».
-    """
-    date_doc = _date_document(extraction_stockee)
-    reference = None
-    if date_doc:
-        try:
-            reference = datetime.strptime(date_doc, "%Y-%m-%d").date()
-        except ValueError:
-            reference = None
-    for entry in extraction_stockee.get("med_list") or []:
-        if not isinstance(entry, dict):
-            continue
-        valeur = str(entry.get("last_fill") or "").strip()
-        statut = str(entry.get("status") or "").strip()
-        jours = None
-        if reference and valeur:
-            try:
-                jours = (reference - datetime.strptime(valeur, "%Y-%m-%d").date()).days
-            except ValueError:
-                jours = None
-        # Couverture = quantité délivrée ÷ unités par jour. C'est elle qui dit
-        # si l'ordonnance pouvait encore couvrir le délai écoulé : sertraline,
-        # 11 comprimés à 1 par jour et délivrée il y a 166 jours, est à sec
-        # depuis juin — un seuil fixe en jours la laissait passer.
-        qty = float(entry.get("qty") or 0)
-        rate = float(entry.get("units_per_day") or 0)
-        couverture = (qty / rate) if (qty > 0 and rate > 0) else None
-        entry["supply_days"] = round(couverture, 1) if couverture is not None else None
-        entry["delay_days"] = jours
-        # Un cours terminé porte sa fin dans la ligne (« terminé le 22 juin
-        # 2026 ») : ce n'est pas une ordonnance non renouvelée, et c'est la
-        # règle des cours qui le place en fin de liste.
-        ligne = str(entry.get("line") or "").lower()
-        terminee = ("terminé le" in ligne or "termine le" in ligne
-                    or "completed on" in ligne)
-        attente = bool(re.search(r"en\s*att", statut, re.IGNORECASE))
-        if attente:
-            # Renouvellement demandé : la date récente dit que le médicament a
-            # bien été servi ; une date ancienne est celle de l'ordonnance.
-            entry["pending"] = jours is None or jours >= MED_DELAI_EN_ATTENTE
-            entry["stale"] = False
-        elif terminee:
-            entry["pending"] = False
-            entry["stale"] = False
-        elif valeur:
-            entry["pending"] = False
-            if couverture is not None:
-                # Le double de la couverture, plus un mois : une ordonnance se
-                # renouvelle parfois en retard, et un « prn » dort des semaines
-                # dans l'armoire. Un furosémide délivré il y a 7 jours en est
-                # loin ; une sertraline à sec depuis 5 mois en est dehors.
-                entry["stale"] = bool(jours is not None and jours > couverture * 2 + 30)
-            else:
-                entry["stale"] = bool(jours is not None and jours >= MED_DELAI_NON_RENOUVELE)
-        else:
-            entry["pending"] = False
-            entry["stale"] = bool(statut)
-
-
-def _date_document(extraction_stockee: dict) -> str:
-    """Date du document qui fait foi (DSQ, séjour, ordonnance, profil)."""
-    documents = extraction_stockee.get("documents") or []
-    for doc in documents:
-        if doc.get("role") in extraction.ROLES_SOURCE_MEDICAMENTS and doc.get("date"):
-            return str(doc["date"])
-    for doc in documents:
-        if doc.get("date"):
-            return str(doc["date"])
-    return ""
-
-
-def _resoudre_medecin_famille(documents_extraits) -> dict:
-    """
-    Un seul médecin de famille pour la consultation.
-
-    Un médecin NOMMÉ l'emporte sur une clinique « (GAP) » ; un champ
-    « MDF : » explicite l'emporte sur l'en-tête du DSQ ; à rang égal, le
-    document le plus récent. C'est ce qui permet à un médecin privé nommé dans
-    une vieille consultation de survivre à un DSQ qui n'imprime qu'une clinique.
-    """
-    candidats = []
-    for document, extraction_stockee in documents_extraits:
-        date_doc = _date_document(extraction_stockee)
-        for source in ("family_doctor", "prescriber"):
-            brut = extraction_stockee.get(source) or {}
-            nom = str(brut.get("name") or "").strip()
-            if not nom:
-                continue
-            type_ = str(brut.get("type") or "medecin").strip().lower()
-            rang = (0 if source == "family_doctor" else 1) if type_ == "medecin" else 2
-            candidats.append((rang, date_doc, nom, str(brut.get("license") or ""), type_))
-    if not candidats:
-        return {}
-    rang_min = min(candidat[0] for candidat in candidats)
-    memes = [candidat for candidat in candidats if candidat[0] == rang_min]
-    memes.sort(key=lambda candidat: candidat[1], reverse=True)
-    _, _, nom, permis, type_ = memes[0]
-    return {"name": nom, "license": permis, "type": type_}
-
-
-def _refresh_med_merge(db: Session, consultation: Consultation) -> None:
-    """
-    Fusionne les listes de médicaments et résout le médecin de famille.
-
-    Le médecin photographie le DSQ, puis la liste du séjour : deux documents,
-    deux listes. La note n'en écrit qu'une — la plus RÉCENTE, la date du
-    document tranche — et l'autre sert à écrire les écarts. Recalculée à chaque
-    lecture ou suppression de document.
-    """
-    documents_extraits = []
-    for document in documents_service.for_consultation(db, consultation.id):
-        extraction_stockee = _stored_extraction(document)
-        if extraction_stockee:
-            documents_extraits.append((document, extraction_stockee))
-
-    listes = []
-    for document, extraction_stockee in documents_extraits:
-        lignes = [
-            str(entry.get("line") or "").strip()
-            for entry in extraction_stockee.get("med_list") or []
-            if str(entry.get("line") or "").strip()
-        ]
-        if lignes:
-            listes.append(
-                (document.id, document.title or "", _date_document(extraction_stockee), lignes)
-            )
-
-    langue = "fr"
-    if consultation.template_name:
-        gabarit = db.scalars(
-            select(TemplateModel).where(TemplateModel.name == consultation.template_name)
-        ).first()
-        if gabarit and gabarit.language:
-            langue = gabarit.language
-
-    fusion = extraction.merge_medication_lists(listes, langue)
-    medecin = _resoudre_medecin_famille(documents_extraits)
-    if not fusion and not medecin:
-        consultation.med_merged_json = None
-    else:
-        contenu = dict(fusion or {})
-        contenu["family_doctor"] = medecin or None
-        consultation.med_merged_json = json.dumps(contenu, ensure_ascii=False)
+    meta = documents_service.inspect_pages(data, document.mime_type, document.pages)
+    document.pages_json = json.dumps(meta, ensure_ascii=False)
     db.commit()
+    return meta
+
+
+def _document_payload(db: Session, document: Document) -> dict:
+    payload = document.to_dict()
+    payload["pages_meta"] = _pages_meta(db, document)
+    return payload
 
 
 #: Budget d'envoi des pages jointes à la note. Le plafond du fournisseur porte
@@ -4394,7 +4212,7 @@ def _refresh_med_merge(db: Session, consultation: Consultation) -> None:
 #: coupait justement les dossiers de 15 à 25 Mo, les plus courants ici.
 #: 48 Mio laissent 2 Mio sous le plafond mesuré pour la consigne ; l'audio de
 #: la dictée se retire de ce budget (voir api_generate), et un dossier qui ne
-#: tient pas est REFUSÉ — il n'est plus remplacé par le texte relu.
+#: tient pas est REFUSÉ — il n'est jamais remplacé par une note sans les pages.
 MAX_PAGES_INLINE = 48 * 1024 * 1024
 
 
@@ -4403,9 +4221,9 @@ def _note_pages_on() -> bool:
     « Envoyer les pages à la note » effectivement actif.
 
     Le réglage seul ne suffit pas : les pages ne partent que vers un
-    fournisseur qui sait les lire (Gemini). Ailleurs, la note reste bâtie sur
-    le bloc de texte relu — et le client ne doit pas croire qu'un document
-    joint suffit à générer.
+    fournisseur qui sait les lire (Gemini). Ailleurs, un document joint ne
+    constitue PAS une source pour la note — et le client ne doit pas croire
+    qu'il suffit à générer.
     """
     return (
         runtime_config.value("gemini_note_pages") == "true"
@@ -4419,16 +4237,16 @@ def _documents_attachments(
     """
     Les pages des documents, pour la note.
 
-    Réglage « Envoyer les pages à la note » : le modèle reçoit le PDF au lieu
-    du bloc de texte relu, et voit donc la mise en page (deux ordonnances du
-    même médicament, colonne « Dernière délivrance »).
+    Réglage « Envoyer les pages à la note » : le modèle reçoit le PDF, et voit
+    donc la mise en page (deux ordonnances du même médicament, colonne
+    « Dernière délivrance »).
 
     Au-delà du budget d'envoi en ligne — partagé avec l'audio, voir
-    api_generate — les pages sont **ré-encodées plus petites** plutôt que
-    remplacées par du texte : même document, même ordre, même nombre de pages,
-    seulement moins de pixels (voir ``documents.shrink_to_fit``). Si même le
-    dernier palier ne tient pas, la liste revient vide et l'appelant REFUSE la
-    génération : il n'y a pas de repli sur le texte relu.
+    api_generate — les pages sont **ré-encodées plus petites** : même document,
+    même ordre, même nombre de pages, seulement moins de pixels (voir
+    ``documents.shrink_to_fit``). Si même le dernier palier ne tient pas, la
+    liste revient vide et l'appelant REFUSE la génération : il n'y a pas de
+    repli.
     """
     if not consultation_id or budget <= 0:
         return []
@@ -4462,287 +4280,15 @@ def _documents_attachments(
     ]
 
 
-def _documents_context(
-    db: Session, consultation_id: Optional[int], language: str = "fr"
-) -> str:
-    """
-    Documents du brouillon, en TEXTE, pour la génération de la note.
-
-    Seuls les éléments cochés sont envoyés — c'est l'arbitrage du clinicien qui
-    décide de ce qui entre dans la note, jamais la lecture du modèle. Les
-    observations sont exclues par défaut (elles sont décochées à la source) :
-    une lecture du modèle ne devient pas un fait clinique sans un geste
-    explicite.
-
-    Les médicaments arrivent en liste RÉCONCILIÉE (fusion des conditionnements,
-    dose administrée, ordre des groupes), produite dans le MÊME appel que la
-    lecture et rattachée à ses items par ``sources`` : la note la recopie, elle
-    ne la recalcule pas. Une extraction antérieure sans liste réconciliée
-    retombe sur les lignes brutes, comme avant.
-
-    Rien de tout cela ne repart en image : la note se génère à partir de texte,
-    ce qui rend la régénération gratuite et l'audit possible.
-    """
-    if not consultation_id:
-        return ""
-    anglais = (language or "").strip().lower().startswith("en")
-    entete_liste = (
-        "Medications — list already reconciled from the printed list and "
-        "reviewed by the physician. Copy each line into the template's "
-        "medication section (table or list, whichever the template uses): do "
-        "not recompute any dose, do not rename anything. Group the lines "
-        "according to the template's rules — no category heading is written. "
-        "The order below is only a default: the template's medication order "
-        "prevails."
-        if anglais
-        else
-        "Médicaments — liste déjà réconciliée à partir de la liste imprimée, "
-        "relue par le médecin. Recopie chaque ligne dans la rubrique des "
-        "médicaments du gabarit (tableau ou liste, selon le gabarit) : ne "
-        "recalcule aucune dose, ne renomme rien. Regroupe les lignes selon "
-        "les règles du gabarit — aucun titre de catégorie ne s'écrit. "
-        "L'ordre ci-dessous n'est qu'un défaut : l'ordre de préférence du "
-        "GABARIT l'emporte."
-    )
-    entete_prescripteur = (
-        "Family physician printed on the document header (use it for the "
-        "family-physician field): {valeur}"
-        if anglais else
-        "Médecin de famille imprimé en tête du document (à utiliser pour le "
-        "champ du même nom) : {valeur}"
-    )
-    #: Aucun médecin nommé : une clinique « (GAP) » remplit le champ faute de
-    #: nom, mais la note ne doit pas la présenter comme un médecin. Le libellé
-    #: porte la nuance (2026-12-07).
-    entete_clinique = (
-        "No family physician named on the document; clinic printed in the "
-        "header, to be written in the family-physician field for want of a "
-        "name: {valeur}"
-        if anglais else
-        "Aucun médecin de famille nommé sur le document ; clinique imprimée "
-        "en tête, à écrire dans le champ du médecin de famille faute de "
-        "nom : {valeur}"
-    )
-    entete_divergences = (
-        "Divergences with the other list (write them as prose right after the "
-        "medication list, no heading, no bullets): {texte}"
-        if anglais else
-        "Divergences avec l'autre liste (à écrire en prose juste après la "
-        "liste des médicaments, sans titre ni énumération) : {texte}"
-    )
-    #: Lignes dont la dernière délivrance est ancienne (ou jamais délivrées) :
-    #: elles ne s'écrivent pas comme des médicaments courants. La date qui les
-    #: suit est un fait ; « cessé » serait une conclusion que le DSQ ne dit pas.
-    entete_non_renouveles = (
-        "Lines whose LAST DISPENSATION is old, or that were never dispensed: "
-        "do NOT put them in the current list. Write them in ONE sentence, "
-        "right after the last line of the list (before any closing sentence "
-        "from the template), in this order, with the date in parentheses "
-        "(\"pending\" when the status says so). No judgement: never "
-        "\"stopped\", never \"probably discontinued\"."
-        if anglais else
-        "Lignes dont la DERNIÈRE DÉLIVRANCE est ancienne, ou qui n'ont jamais "
-        "été délivrées : ne les mets PAS dans la liste courante. Écris-les en "
-        "UNE seule phrase, juste après la dernière ligne de la liste (avant "
-        "toute phrase de clôture du gabarit), dans cet ordre, avec la date "
-        "entre parenthèses (« en attente » quand le statut le dit). Aucun "
-        "jugement : jamais « cessé », jamais « probablement arrêté »."
-    )
-    #: Prescrit mais jamais délivré (« En att » sans date de délivrance) : ce
-    #: n'est ni un arrêt ni un renouvellement manqué — la ligne n'a simplement
-    #: pas encore été servie.
-    entete_en_attente = (
-        "Lines PRESCRIBED BUT NOT DISPENSED YET (status \"En att\", no recent "
-        "dispensation): do NOT put them in the current list. Write them in ONE "
-        "separate sentence right after the list, the name alone."
-        if anglais else
-        "Lignes PRESCRITES MAIS PAS ENCORE DÉLIVRÉES (statut « En att », sans "
-        "délivrance récente) : ne les mets PAS dans la liste courante. "
-        "Écris-les en UNE phrase distincte juste après la liste, le nom seul."
-    )
-    #: Plusieurs listes (DSQ + séjour en cours) : la liste d'hospitalisation
-    #: est la référence, les écarts s'écrivent en prose.
-    entete_plusieurs = (
-        "SEVERAL medication lists below (each title in brackets). Use the "
-        "CURRENT INPATIENT list as the list that applies today; the medication "
-        "section shows it, then states in prose — no heading, no bullets — "
-        "what differs from the other list: added, stopped, dose changed."
-        if anglais else
-        "PLUSIEURS listes de médicaments ci-dessous (chaque titre entre "
-        "crochets). Celle de l'HOSPITALISATION EN COURS est la liste qui "
-        "s'applique aujourd'hui : c'est elle que montre la rubrique des "
-        "médicaments. Écris ensuite en prose — sans titre ni énumération — ce "
-        "qui diffère de l'autre liste : ajouté, cessé, dose changée."
-    )
-    blocs: List[str] = []
-    documents = list(documents_service.for_consultation(db, consultation_id))
-    # Fusion décidée à l'import (DSQ + séjour en cours) : une seule liste
-    # s'écrit, l'autre n'est plus qu'un point de comparaison.
-    fusion: dict = {}
-    brouillon = db.get(Consultation, consultation_id)
-    if brouillon is not None and brouillon.med_merged_json:
-        try:
-            fusion = json.loads(brouillon.med_merged_json) or {}
-        except ValueError:
-            fusion = {}
-    reference_id = fusion.get("reference_id")
-    # Le médecin de famille, quand il est connu de la lecture, accompagne le
-    # bloc de texte : en mode « Envoyer les pages à la note » ce bloc est vidé,
-    # mais les pages portent l'en-tête imprimé et la consigne y renvoie
-    # (voir la consigne des documents, runtime_config.documents_prompt) — la
-    # note n'est jamais tributaire d'une lecture qui n'aurait pas eu lieu.
-    medecin_famille = fusion.get("family_doctor") or {}
-    if str(medecin_famille.get("name") or "").strip():
-        nom = str(medecin_famille["name"]).strip()
-        permis = str(medecin_famille.get("license") or "").strip()
-        blocs.append(
-            entete_prescripteur.format(valeur=f"{nom} — permis {permis}" if permis else nom)
-        )
-        blocs.append("")
-    listes = 0
-    for document in documents:
-        stockee = _stored_extraction(document)
-        if stockee and (stockee.get("med_list") or []):
-            listes += 1
-    if listes > 1 and not reference_id:
-        blocs.append(entete_plusieurs)
-        blocs.append("")
-    for document in documents:
-        extraction_stockee = _stored_extraction(document)
-        if not extraction_stockee:
-            continue
-        _marquer_delais(extraction_stockee)
-        if not str(medecin_famille.get("name") or "").strip():
-            # Aucun médecin nommé : l'en-tête du document reste la seule
-            # source. Une clinique « (GAP) » n'est PAS un médecin — elle
-            # remplit le champ faute de nom, et le bloc le dit, pour que la
-            # note ne la présente jamais comme le médecin de famille.
-            prescripteur = extraction_stockee.get("prescriber") or {}
-            nom_prescripteur = str(prescripteur.get("name") or "").strip()
-            if nom_prescripteur:
-                permis = str(prescripteur.get("license") or "").strip()
-                valeur = f"{nom_prescripteur} — permis {permis}" if permis else nom_prescripteur
-                entete = (
-                    entete_clinique
-                    if str(prescripteur.get("type") or "").strip().lower() == "clinique"
-                    else entete_prescripteur
-                )
-                blocs.append(entete.format(valeur=valeur))
-        items = extraction_stockee.get("items", [])
-        par_id = {item.get("id"): item for item in items}
-        # Liste réconciliée : une ligne dont TOUTES les sources sont décochées
-        # disparaît. Une ligne qui ne cite aucune source connue reste : elle ne
-        # peut pas être filtrée, et un médicament de trop se voit et s'édite.
-        reconciliees = []
-        for entry in extraction_stockee.get("med_list") or []:
-            # L'arbitrage porte sur la LIGNE (les cases de l'onglet). Les
-            # extractions antérieures n'en portent pas : on retombe alors sur
-            # l'inclusion de ses items d'origine.
-            if "included" in entry:
-                if not entry.get("included", True):
-                    continue
-            else:
-                sources = [par_id[s] for s in (entry.get("sources") or []) if s in par_id]
-                if sources and not any(item.get("included", True) for item in sources):
-                    continue
-            reconciliees.append(entry)
-        # Fusion : la liste comparée ne s'écrit pas, elle sert aux divergences.
-        if reconciliees and reference_id and document.id != reference_id:
-            reconciliees = []
-        if reconciliees:
-            titre_doc = str(document.title or "").strip()
-            courantes = [
-                entry for entry in reconciliees
-                if not entry.get("stale") and not entry.get("pending")
-            ]
-            anciennes = [entry for entry in reconciliees if entry.get("stale")]
-            attente = [entry for entry in reconciliees if entry.get("pending")]
-            if courantes:
-                # Plusieurs listes : le titre du document les distingue ; une
-                # seule liste garde l'en-tête simple (rien à comparer).
-                if listes > 1 and not reference_id and titre_doc:
-                    blocs.append(f"[{titre_doc}] {entete_liste}")
-                else:
-                    blocs.append(entete_liste)
-                blocs.extend(entry["line"] for entry in courantes)
-                blocs.append("")
-            if anciennes:
-                blocs.append(entete_non_renouveles)
-                blocs.extend(
-                    f"- {entry['line']} — "
-                    f"{entry.get('last_fill') or entry.get('status') or '?'}"
-                    for entry in anciennes
-                )
-                blocs.append("")
-            if attente:
-                blocs.append(entete_en_attente)
-                blocs.extend(f"- {entry['line']}" for entry in attente)
-                blocs.append("")
-        divergences = str(extraction_stockee.get("med_divergences") or "").strip()
-        if reference_id and document.id == reference_id:
-            # La fusion décidée à l'import remplace la comparaison locale.
-            divergences = str(fusion.get("divergences") or divergences).strip()
-        if divergences:
-            blocs.append(entete_divergences.format(texte=divergences))
-            blocs.append("")
-        par_document: dict = {}
-        for item in items:
-            if not item.get("included", True):
-                continue
-            # Déjà couverts par la liste réconciliée, qui les fusionne et les
-            # dose : renvoyer aussi la ligne brute les ferait doubler. Le test
-            # porte sur la PRÉSENCE d'une liste, pas sur son contenu : toutes
-            # les lignes décochées (ou écartées par la fusion) ne doivent pas
-            # faire réapparaître les lignes brutes.
-            if item.get("kind") == "medications" and extraction_stockee.get("med_list"):
-                continue
-            par_document.setdefault(item.get("document_id") or "d1", []).append(item["text"])
-        for observation in extraction_stockee.get("observations", []):
-            if not observation.get("included"):
-                continue
-            par_document.setdefault("_obs", []).append(
-                "observation : " + observation["text"]
-            )
-        if not par_document:
-            continue
-        etiquettes = {
-            d.get("id"): d for d in extraction_stockee.get("documents", [])
-        }
-        for doc_id, lignes in par_document.items():
-            if doc_id == "_obs":
-                entete = "Observations proposées par la lecture (retenues par le médecin)"
-            else:
-                meta = etiquettes.get(doc_id) or {}
-                kind = meta.get("kind") or document.kind
-                titre = meta.get("title") or document.title or ""
-                pages = meta.get("pages") or []
-                entete = f"[{kind}] {titre}".strip()
-                if len(pages) > 1:
-                    entete += f" (pages {', '.join(str(p) for p in pages)})"
-            blocs.append(entete)
-            blocs.extend(f"- {ligne}" for ligne in lignes)
-            blocs.append("")
-    return "\n".join(blocs).strip()
-
-
 @app.get("/api/consultations/{consultation_id}/documents")
 def list_documents(consultation_id: int, request: Request, db: Session = Depends(get_db)):
     user = current_user(request)
-    consultation = _get_owned_consultation(db, consultation_id, user)
-    # Fusion des listes (DSQ + séjour en cours) : l'onglet doit montrer quelle
-    # liste est retenue pour la note et les écarts, sans les recalculer.
-    fusion = None
-    if consultation.med_merged_json:
-        try:
-            fusion = json.loads(consultation.med_merged_json)
-        except ValueError:
-            fusion = None
+    _get_owned_consultation(db, consultation_id, user)
     return {
         "documents": [
-            _document_payload(row)
+            _document_payload(db, row)
             for row in documents_service.for_consultation(db, consultation_id)
         ],
-        "med_merge": fusion,
     }
 
 
@@ -4754,12 +4300,13 @@ async def upload_documents(
     db: Session = Depends(get_db),
 ):
     """
-    Range un envoi comme UN document.
+    Range un envoi comme UN document, sans appeler de modèle.
 
     Plusieurs photos d'un même envoi deviennent un PDF multipage : le modèle
     reçoit alors un document cohérent plutôt que N images dont il doit deviner
-    qu'elles vont ensemble — et c'est aussi ce qui rend la lecture bon marché
-    (258 jetons par page, quel que soit le format d'origine).
+    qu'elles vont ensemble — et c'est aussi ce qui rend l'envoi à la note bon
+    marché (258 jetons par page, quel que soit le format d'origine). L'onglet
+    Documents n'en tire que des vignettes locales.
     """
     user = current_user(request)
     consultation = _get_owned_consultation(db, consultation_id, user)
@@ -4817,201 +4364,66 @@ async def upload_documents(
         logger.exception("Document non conservé")
         raise HTTPException(status_code=500, detail=_t("err.document_store")) from exc
 
-    live.publish(user.owner_key, "documents_changed", {
-        "consultation_id": consultation.id,
-        "origin_tab": request.headers.get("x-consultai-tab", ""),
-    })
-    return _document_payload(stored)
-
-
-class DocumentUpdateIn(BaseModel):
-    kind: Optional[str] = None
-    title: Optional[str] = None
-
-
-@app.patch("/api/documents/{document_id}")
-def update_document(
-    document_id: int, payload: DocumentUpdateIn, request: Request, db: Session = Depends(get_db)
-):
-    """Reclasser un document : le modèle se trompe parfois de type."""
-    user = current_user(request)
-    document = _owned_document(db, document_id, user)
-    if payload.kind:
-        kind = payload.kind.strip().lower()
-        if kind not in extraction.KINDS:
-            raise HTTPException(status_code=422, detail=_t("err.document_kind"))
-        document.kind = kind
-    if payload.title is not None:
-        document.title = payload.title.strip()[:200]
-    db.commit()
-    db.refresh(document)
-    live.publish(user.owner_key, "documents_changed", {
-        "consultation_id": document.consultation_id,
-        "origin_tab": request.headers.get("x-consultai-tab", ""),
-    })
-    return _document_payload(document)
-
-
-@app.post("/api/documents/{document_id}/extract")
-def extract_document(document_id: int, request: Request, db: Session = Depends(get_db)):
-    """
-    Lit le document : UN appel pour toutes ses pages, le modèle segmente.
-
-    Bloquant (réseau) mais exécuté hors de la boucle asyncio : la route est
-    synchrone, FastAPI la place donc dans son pool de threads. Un échec ne
-    touche à rien — l'extraction précédente, s'il y en a une, reste intacte.
-    """
-    user = current_user(request)
-    document = _owned_document(db, document_id, user)
-    consultation = _get_owned_consultation(db, document.consultation_id, user)
-
-    langue = i18n.normalize(preferences.document_language() or "fr")
-
-    # La lecture dure de quelques secondes à une demi-minute : les autres
-    # onglets et appareils doivent voir qu'elle a COMMENCÉ, pas seulement
-    # qu'elle est finie. Sans cet évènement, un second appareil reste devant
-    # « Document pas encore lu » pendant toute la durée de l'appel.
-    live.publish(user.owner_key, "documents_reading", {
-        "consultation_id": consultation.id,
-        "document_id": document.id,
-        "origin_tab": request.headers.get("x-consultai-tab", ""),
-    })
-    try:
-        result = extraction.extract_documents(db, consultation, [document], langue)
-    except extraction.ExtractionError as exc:
-        logger.warning("Extraction refusée (document %s) : %s", document_id, exc)
-        # Un échec doit AUSSI refermer l'attente des autres écrans : sans cet
-        # évènement, ils resteraient sur « Lecture en cours… » indéfiniment.
-        live.publish(user.owner_key, "documents_changed", {
-            "consultation_id": consultation.id,
-            "origin_tab": request.headers.get("x-consultai-tab", ""),
-        })
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:  # pragma: no cover
-        logger.exception("Extraction interrompue (document %s)", document_id)
-        live.publish(user.owner_key, "documents_changed", {
-            "consultation_id": consultation.id,
-            "origin_tab": request.headers.get("x-consultai-tab", ""),
-        })
-        raise HTTPException(status_code=502, detail=_t("err.document_extract", error=exc)) from exc
-
-    # Le type du document suit la segmentation quand elle est univoque ; sinon
-    # le premier document reconnu donne le ton, le reste se reclasse à la main.
-    documents_reconnus = result.get("documents") or []
-    if documents_reconnus:
-        document.kind = documents_reconnus[0].get("kind") or "other"
-        document.title = (documents_reconnus[0].get("title") or "")[:200]
-    document.extraction_json = json.dumps(result, ensure_ascii=False)
-    document.extraction_version = int(document.extraction_version or 0) + 1
-    document.extracted_at = utcnow()
-    consultation.updated_at = utcnow()
-    db.commit()
-    db.refresh(document)
-
-    # Deux listes (DSQ + séjour en cours) : on les fusionne ici, à l'import,
-    # pour que la note n'ait jamais qu'une liste à écrire et les écarts en
-    # prose. Sous deux listes, la fonction efface la fusion.
-    try:
-        _refresh_med_merge(db, consultation)
-    except Exception:
-        logger.exception("Fusion des listes de médicaments ignorée (consultation %s)", consultation.id)
+    # Un PDF importé garde son nom de fichier comme titre d'aperçu ; des photos
+    # n'en ont pas d'utile (« IMG_… ») et l'écran affiche « Photo » + l'heure.
+    if pdf_bytes is not None:
+        nom = os.path.splitext(os.path.basename(files[0].filename or ""))[0].strip()
+        if nom:
+            stored.title = nom[:200]
+            db.commit()
+            db.refresh(stored)
 
     live.publish(user.owner_key, "documents_changed", {
         "consultation_id": consultation.id,
         "origin_tab": request.headers.get("x-consultai-tab", ""),
     })
-    return _document_payload(document)
+    return _document_payload(db, stored)
 
 
-class DocumentReviewIn(BaseModel):
-    items: Optional[List[dict]] = None
-    observations: Optional[List[dict]] = None
-    #: Arbitrage par LIGNE réconciliée (les médicaments ne se cochent plus
-    #: item par item : la ligne est ce qui entre dans la note).
-    lines: Optional[List[dict]] = None
-
-
-@app.post("/api/documents/{document_id}/review")
-def review_document(
-    document_id: int, payload: DocumentReviewIn, request: Request, db: Session = Depends(get_db)
+@app.get("/api/documents/{document_id}/pages/{page}")
+def document_page(
+    document_id: int,
+    page: int,
+    request: Request,
+    thumb: bool = False,
+    db: Session = Depends(get_db),
 ):
     """
-    Enregistre l'arbitrage du clinicien : texte édité et cases cochées.
+    Sert UNE page du document (JPEG du PDF, ou l'image elle-même).
 
-    Persisté en base, pas seulement dans le DOM : rouvrir le brouillon, ou
-    régénérer la note, ne doit jamais défaire ce travail-là. Les champs
-    inconnus sont ignorés et l'ordre du modèle est conservé.
+    ``thumb=true`` renvoie une vignette ré-encodée par ffmpeg (déjà dans
+    l'image) : l'onglet affiche toutes les pages sans télécharger les
+    originales. Aucun modèle n'est appelé, aucun fichier dérivé n'est conservé
+    sur disque — le cache HTTP privé du navigateur suffit.
     """
     user = current_user(request)
     document = _owned_document(db, document_id, user)
-    stocke = _stored_extraction(document)
-    if not stocke:
-        raise HTTPException(status_code=409, detail=_t("err.document_not_extracted"))
+    path = documents_service.absolute_path(document)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail=_t("err.document_missing"))
+    try:
+        with open(path, "rb") as fichier:
+            data = fichier.read()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail=_t("err.document_missing")) from exc
 
-    if payload.items is not None:
-        connus = {item.get("text", "") for item in stocke.get("items", [])}
-        stockes = list(stocke.get("items", []))
-        # Mise à jour EN PLACE : le client n'envoie plus les items de
-        # médicaments (c'est la ligne réconciliée qui se coche). Reconstruire
-        # la liste à partir de la requête les effacerait.
-        for position, item in enumerate(payload.items):
-            if not isinstance(item, dict):
-                continue
-            # L'index vient du client : l'ordre du DOM (groupé par document
-            # logique) n'est pas celui du tableau du modèle.
-            try:
-                index = int(item.get("index", position))
-            except (TypeError, ValueError):
-                index = position
-            if not 0 <= index < len(stockes):
-                continue
-            base = stockes[index]
-            texte = str(item.get("text") or "").strip()
-            if texte:
-                base["text"] = texte
-                # Le texte diffère de la lecture du modèle : c'est une
-                # correction du clinicien, on la trace.
-                base["edited"] = texte not in connus or bool(item.get("edited", False))
-            base["included"] = bool(item.get("included", base.get("included", True)))
-        stocke["items"] = stockes
+    image = documents_service.page_jpeg(document, data, page)
+    if image is None:
+        if page < 1 or page > max(1, int(document.pages or 1)):
+            raise HTTPException(status_code=404, detail=_t("err.document_missing"))
+        # PDF sans JPEG (texte vectoriel, PNG encapsulé) : la page se lit dans
+        # le PDF, pas en vignette. Ce n'est pas une erreur du document.
+        raise HTTPException(status_code=415, detail=_t("err.document_no_preview"))
 
-    if payload.lines is not None:
-        lignes = list(stocke.get("med_list") or [])
-        for position, ligne in enumerate(payload.lines):
-            if not isinstance(ligne, dict):
-                continue
-            try:
-                index = int(ligne.get("index", position))
-            except (TypeError, ValueError):
-                index = position
-            if 0 <= index < len(lignes):
-                texte = str(ligne.get("text") or "").strip()
-                if texte:
-                    lignes[index]["line"] = texte
-                lignes[index]["included"] = bool(ligne.get("included", True))
-        stocke["med_list"] = lignes
-
-    if payload.observations is not None:
-        observations = []
-        for index, obs in enumerate(payload.observations):
-            if not isinstance(obs, dict):
-                continue
-            texte = str(obs.get("text") or "").strip()
-            if not texte:
-                continue
-            base = stocke.get("observations", [])[index] if index < len(stocke.get("observations", [])) else {}
-            observations.append({
-                "text": texte,
-                "pages": base.get("pages", []),
-                "included": bool(obs.get("included", False)),
-                "edited": bool(obs.get("edited", False)),
-            })
-        stocke["observations"] = observations
-
-    document.extraction_json = json.dumps(stocke, ensure_ascii=False)
-    db.commit()
-    db.refresh(document)
-    return _document_payload(document)
+    est_jpeg = image[:3] == b"\xff\xd8\xff"
+    media = "image/jpeg" if est_jpeg else document.mime_type
+    if thumb and est_jpeg:
+        image = documents_service.page_thumbnail(image)
+        media = "image/jpeg"
+    headers = {"Cache-Control": "private, max-age=300"}
+    if not thumb:
+        headers["Content-Disposition"] = "inline"
+    return Response(content=image, media_type=media, headers=headers)
 
 
 @app.delete("/api/documents/{document_id}", status_code=204)
@@ -5019,13 +4431,7 @@ def delete_document(document_id: int, request: Request, db: Session = Depends(ge
     user = current_user(request)
     document = _owned_document(db, document_id, user)
     consultation_id = document.consultation_id
-    consultation = db.get(Consultation, consultation_id)
     documents_service.delete_one(db, document)
-    if consultation is not None:
-        try:
-            _refresh_med_merge(db, consultation)
-        except Exception:
-            logger.exception("Fusion des listes de médicaments ignorée (suppression)")
     live.publish(user.owner_key, "documents_changed", {
         "consultation_id": consultation_id,
         "origin_tab": request.headers.get("x-consultai-tab", ""),

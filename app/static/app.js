@@ -1747,8 +1747,9 @@
   /** Renvoie les fragments d'une session morte, sous une session neuve. */
   async function rejouerFragmentsLocaux(ligne, fragments) {
     const secondes = fragments.length * dictationConfig.chunkSeconds;
+    let session = null;
     try {
-      const session = await api('/api/dictation', {
+      session = await api('/api/dictation', {
         method: 'POST',
         body: {
           consultation_id: ligne.consultationId,
@@ -1774,6 +1775,18 @@
       console.info(`Dictée récupérée : ${Math.round(secondes)} s, consultation ${ligne.consultationId}`);
       toast(T('dictation.recovered', { seconds: Math.round(secondes) }), 'success', 9000);
     } catch (err) {
+      // Copie locale sans parole (faux départ muet) : la rejouer à chaque
+      // rechargement créerait une session vide de plus. On la retire pour de
+      // bon — même raison que dans finalizePassage.
+      if (err && err.code === 'no_speech') {
+        if (session) {
+          try {
+            await api(`/api/dictation/${session.session_id}/cancel`, { method: 'POST' });
+          } catch (_) { /* déjà close */ }
+        }
+        await bestEffort(() => audioStore.remove(ligne.localId), 'nettoyage');
+        return;
+      }
       console.warn('Récupération de la dictée impossible :', err);
     }
   }

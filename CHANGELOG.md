@@ -20,7 +20,9 @@ désactivé, donc plus aucune note possible sans recharger la page.*
   code, annule la session serveur et retire l'audio local ; la file continue
   avec les passages suivants et `Mettre en forme` fonctionne. Les passages
   déjà transcrits ne sont pas touchés (un refus « aucune parole » ne survient
-  que sur une session qui n'a produit aucune part).
+  que sur une session qui n'a produit aucune part). La reprise au démarrage
+  (fragments restés dans le navigateur) applique le même sort : une copie
+  locale muette est retirée au lieu d'être rejouée à chaque rechargement.
 - **Micro muet toujours signalé.** Si le transcript est vide après l'écart,
   l'écran affiche « Passage ignoré : aucune parole détectée. Vérifiez le
   micro et le volume. » — le silence ne passe jamais inaperçu.

@@ -2,6 +2,31 @@
 
 Changements livrés, entrées datées. À maintenir à chaque version publiée
 
+## 2026-12-11 — Dictée : un renvoi local ne peut plus écraser le brouillon
+
+*Après un rechargement pendant une dictée, le navigateur renvoie au serveur
+les fragments restés dans IndexedDB. Leur texte s'ajoutait bien au brouillon,
+mais l'onglet, lui, ne le recevait jamais : une mise en forme lancée ensuite
+renvoyait sa copie — partielle — et le serveur l'écrivait par-dessus. Le
+2026-12-11 sur `test.dictai.ca`, la fin d'un passage (l'impression et le plan)
+a ainsi disparu du brouillon de la consultation 184 ; l'audio, lui, était
+entier, et « Re-transcrire » a restitué le texte.*
+
+- **L'onglet reprend la version du serveur.** Une fois les renvois terminés,
+  le brouillon ouvert est relu (`GET /api/consultations/{id}`) et son
+  transcript remplacé par la version durable. La copie de l'écran n'est plus
+  jamais la source d'une mise en forme après un renvoi.
+- **Les renvois se font dans l'ordre de la dictée.** `listSessions` rendait le
+  plus récent en tête : plusieurs copies locales rejoignaient le brouillon à
+  l'envers. Elles sont triées du plus ancien au plus récent.
+- **Aucun geste pendant un renvoi.** `state.recovering` désactive
+  l'enregistrement, l'import, « Mettre en forme » et l'ouverture d'un autre
+  brouillon tant que le serveur reçoit des fragments — et la sauvegarde
+  automatique n'y renvoie pas `raw_transcript` (le serveur l'écrit lui-même).
+  Un onglet ne peut donc plus photographier un brouillon à moitié renvoyé.
+- **Aucun renvoi vide qui se répète.** Une copie locale sans parole est
+  retirée au lieu d'être rejouée à chaque rechargement.
+
 ## 2026-12-11 — Dictée : un passage muet n'arrête plus la transcription
 
 *Un double clic sur « Enregistrer », un faux départ ou un micro coupé

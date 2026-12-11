@@ -1071,6 +1071,12 @@ La barre d'outils n'expose plus qu'un contrôle d'enregistrement :
 - En cas d'échec réel d'un passage, la file s'arrête, la ligne d'état affiche
   **la raison renvoyée par le serveur** et propose **« Réessayer »** ; la
   dictée peut continuer pendant ce temps.
+- Une dictée restée dans le navigateur (onglet rechargé, session serveur
+  disparue) est **rejouée au démarrage** : son texte rejoint le brouillon dans
+  l'ordre de la dictée. Tant que le renvoi tourne, enregistrer, ouvrir un
+  brouillon et mettre en forme attendent ; le brouillon déjà ouvert reprend
+  ensuite **la version du serveur**, jamais la copie partielle de l'écran
+  (sinon la mise en forme suivante l'écraserait).
 
 ### 7.8 Temps réel de la dictée
 

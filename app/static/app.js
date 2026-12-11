@@ -975,6 +975,11 @@
     //: Import d'un fichier audio ou retranscription en cours — une opération
     //: qui écrit la transcription et bloque l'enregistrement.
     importing: false,
+    //: Renvoi au serveur de dictées restées dans IndexedDB (voir
+    //: recoverLocalSessions). Tant qu'il tourne, le serveur ajoute du texte au
+    //: brouillon : ouvrir un brouillon, dicter ou générer donnerait une vue
+    //: partielle, donc on bloque ces gestes le temps du renvoi.
+    recovering: false,
     //: Horodatage de la pause, pour clore le passage même si le minuteur a
     //: été étranglé par un onglet en arrière-plan.
     pausedAt: 0,
@@ -1331,6 +1336,7 @@
    */
   async function runRetranscription(tpl, message) {
     if (!state.consultationId) return;
+    if (state.recovering) return;
     if (recordingBusy() || state.generating || state.importing) {
       toast(T('dictation.busy_retranscribe'), 'warning');
       return;
@@ -1711,6 +1717,13 @@
    * on en ouvre une neuve, on renvoie les fragments et on conclut : l'audio
    * redevient un enregistrement de la consultation. Une session encore vivante
    * n'est jamais renvoyée, pour ne pas doubler la dictée.
+   *
+   * ``state.recovering`` tient l'onglet à l'écart pendant les renvois : le
+   * serveur ajoute le texte transcrit au brouillon, et un onglet qui aurait
+   * ouvert le brouillon ou lancé une mise en forme au milieu verrait — et
+   * renverrait — une transcription PARTIELLE, effaçant la fin du passage
+   * (incident du 2026-12-11 : l'impression et le plan de la note, dictés en
+   * dernier, ont ainsi disparu du brouillon).
    */
   async function recoverLocalSessions() {
     let lignes = [];
@@ -1719,29 +1732,72 @@
     } catch (_) {
       return; // IndexedDB indisponible : rien à récupérer
     }
-    for (const ligne of lignes) {
-      if (!ligne || !ligne.localId || !ligne.consultationId) continue;
-      let fragments = [];
-      try {
-        fragments = await audioStore.chunks(ligne.localId);
-      } catch (_) {
-        continue;
-      }
-      if (!fragments.length) {
-        await bestEffort(() => audioStore.remove(ligne.localId), 'nettoyage');
-        continue;
-      }
-      if (ligne.serverSessionId) {
-        let vivante = true;
+    if (!lignes.length) return;
+    // Du plus ancien au plus récent : le texte rejoint le brouillon dans
+    // l'ordre où il a été dicté (listSessions rend le plus récent en tête).
+    lignes.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    // Ne rien pouvoir ouvrir ni générer pendant les renvois : c'est ce qui
+    // garantit qu'aucune copie partielle du transcript ne peut être renvoyée
+    // ensuite au serveur. Aucune copie locale = aucun blocage.
+    state.recovering = true;
+    updateRecordingUI();
+    updateActionButtons();
+    let toucheCourante = false;
+    try {
+      for (const ligne of lignes) {
+        if (!ligne || !ligne.localId || !ligne.consultationId) continue;
+        let fragments = [];
         try {
-          await api(`/api/dictation/${ligne.serverSessionId}`);
-        } catch (err) {
-          vivante = !(err && err.status === 404);
+          fragments = await audioStore.chunks(ligne.localId);
+        } catch (_) {
+          continue;
         }
-        if (vivante) continue;
+        if (!fragments.length) {
+          await bestEffort(() => audioStore.remove(ligne.localId), 'nettoyage');
+          continue;
+        }
+        if (ligne.serverSessionId) {
+          let vivante = true;
+          try {
+            await api(`/api/dictation/${ligne.serverSessionId}`);
+          } catch (err) {
+            vivante = !(err && err.status === 404);
+          }
+          if (vivante) continue;
+        }
+        const rejoue = await rejouerFragmentsLocaux(ligne, fragments);
+        if (rejoue && state.consultationId
+            && String(ligne.consultationId) === String(state.consultationId)) {
+          toucheCourante = true;
+        }
       }
-      await rejouerFragmentsLocaux(ligne, fragments);
+    } finally {
+      state.recovering = false;
     }
+    // Le brouillon est ouvert dans CET onglet et le serveur a reçu du texte :
+    // on reprend SA version, seule complète. Sans cela, la prochaine mise en
+    // forme renverrait la copie de l'onglet, plus courte, et l'écraserait.
+    if (toucheCourante) await adopterTranscritServeur();
+    updateRecordingUI();
+    updateActionButtons();
+  }
+
+  /** Recopie le transcript DURABLE du serveur dans l'onglet, si aucun passage
+   *  n'est en cours (pendant une dictée, le serveur a déjà les tranches et
+   *  l'onglet les reçoit au fil de l'eau ; on ne mélange pas les deux). */
+  async function adopterTranscritServeur() {
+    if (!state.consultationId || state.recording || transcriptPassages.length) return;
+    let draft;
+    try {
+      draft = await api(`/api/consultations/${state.consultationId}`);
+    } catch (_) {
+      return;
+    }
+    if (typeof draft.raw_transcript !== 'string') return;
+    $('transcript').value = formatSentences(draft.raw_transcript);
+    resetTranscriptReveal();
+    updateTranscriptMeta({ duration_seconds: draft.audio_seconds });
+    updateActionButtons();
   }
 
   /** Renvoie les fragments d'une session morte, sous une session neuve. */
@@ -1774,6 +1830,7 @@
       await bestEffort(() => audioStore.remove(ligne.localId), 'nettoyage');
       console.info(`Dictée récupérée : ${Math.round(secondes)} s, consultation ${ligne.consultationId}`);
       toast(T('dictation.recovered', { seconds: Math.round(secondes) }), 'success', 9000);
+      return true;
     } catch (err) {
       // Copie locale sans parole (faux départ muet) : la rejouer à chaque
       // rechargement créerait une session vide de plus. On la retire pour de
@@ -1785,9 +1842,10 @@
           } catch (_) { /* déjà close */ }
         }
         await bestEffort(() => audioStore.remove(ligne.localId), 'nettoyage');
-        return;
+        return false;
       }
       console.warn('Récupération de la dictée impossible :', err);
+      return false;
     }
   }
 
@@ -2394,7 +2452,8 @@
     const button = $('btnRecord');
     if (!button || !label || !dot) return;
 
-    const busy = state.starting || state.stopping || state.generating || state.importing;
+    const busy = state.starting || state.stopping || state.generating
+      || state.importing || state.recovering;
     button.disabled = busy;
 
     let background = REC_RED;
@@ -2567,7 +2626,7 @@
 
   async function startRecording() {
     if (state.starting || state.recording || dictation.active
-        || state.generating || state.importing) return;
+        || state.generating || state.importing || state.recovering) return;
     clearTimeout(pauseTimer);
     pauseTimer = null;
     state.pausedAt = 0;
@@ -3737,7 +3796,7 @@
    * annule la génération en cours et repart — c'est la seule action offerte.
    */
   async function generateNote() {
-    if (state.starting || state.stopping) return;
+    if (state.starting || state.stopping || state.recovering) return;
     if (state.importing) {
       toast(T('rec.transcribing'), 'info', 4000);
       return;
@@ -4206,7 +4265,8 @@
     const hasTemplate = Boolean(currentTemplate());
     const hasAudio = Boolean(state.consultationId) && state.recordingsCount > 0;
     const hasDocuments = documentsReady();
-    const busy = recordingBusy() || state.generating || state.importing;
+    const busy = recordingBusy() || state.generating || state.importing
+      || state.recovering;
 
     // « Mettre en forme » reste actionnable pendant une génération : un
     // second clic annule et régénère. Il est en revanche inutile pendant un
@@ -4217,7 +4277,7 @@
     [$('btnGenerate'), $('btnGenerateMobile')].forEach((el) => {
       if (el) {
         el.disabled = !((hasTranscript || audioOnlyReady() || hasDocuments) && hasTemplate)
-          || state.importing || Boolean(pipeline.failed);
+          || state.importing || state.recovering || Boolean(pipeline.failed);
       }
     });
     [$('btnRetranscribe'), $('btnRetranscribeMobile')].forEach((el) => {
@@ -4531,8 +4591,11 @@
       // Pendant une dictée ou une transcription en arrière-plan, c'est le
       // serveur qui écrit la transcription et la durée audio, tranche par
       // tranche. La renvoyer depuis l'écran ferait perdre celles arrivées
-      // entre le dernier rafraîchissement et cette sauvegarde.
-      if (dictation.active || pipeline.queue.length || pipeline.promise) {
+      // entre le dernier rafraîchissement et cette sauvegarde. Même règle
+      // pendant le renvoi des dictées locales : le serveur ajoute leur texte
+      // au brouillon et l'écran, lui, ne l'a pas encore.
+      if (dictation.active || pipeline.queue.length || pipeline.promise
+          || state.recovering) {
         delete body.raw_transcript;
       }
 
@@ -5513,7 +5576,7 @@
   }
 
   async function loadDraft(id) {
-    if (recordingBusy() || state.importing || state.generating) {
+    if (recordingBusy() || state.importing || state.generating || state.recovering) {
       toast(T('drafts.busy_open'), 'warning');
       return;
     }
